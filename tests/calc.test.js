@@ -137,3 +137,135 @@ test("seriesFor: 7-day average needs at least two weigh-ins", () => {
   assert.equal(s.labels.length, 7);
   assert.deepEqual(s.wAvg.slice(-3), [null, null, 259]);
 });
+
+/* ================= Phase 1 ================= */
+test("linreg: exact line, slope sign, too few points", () => {
+  const r = C.linreg([{ x: 0, y: 10 }, { x: 1, y: 8 }, { x: 2, y: 6 }]);
+  near(r.slope, -2); near(r.intercept, 10); near(r.se, 0);
+  assert.equal(C.linreg([{ x: 0, y: 1 }]), null);
+  assert.equal(C.linreg([{ x: 3, y: 1 }, { x: 3, y: 2 }]), null);
+});
+
+test("dayIndex is DST-safe and daysBetween spans transitions", () => {
+  assert.equal(C.daysBetween("2026-03-07", "2026-03-09"), 2);
+  assert.equal(C.daysBetween("2026-10-31", "2026-11-02"), 2);
+  assert.equal(C.daysBetween("2026-12-31", "2027-01-01"), 1);
+});
+
+const steady = (lbPerWeek, intake, n = 120, start = "2026-08-01") =>
+  series(start, n, (i) => ({ calories: intake, weight: 260 + (lbPerWeek / 7) * i }));
+
+test("tdeeWindow: losing 1 lb/wk on 2000 kcal → 2500 kcal maintenance (TDEE = intake − slope×3500)", () => {
+  const d = steady(-1, 2000);
+  const r = C.tdeeWindow(d, [], "2026-11-28", 28);
+  near(r.lbPerWeek, -1, 1e-9);
+  near(r.est, 2500, 1e-6);
+  assert.ok(r.est > r.intake);
+  assert.equal(r.quality, "good");
+  assert.equal(r.start, "2026-11-01");
+  assert.equal(r.eligibleDays, 28);
+});
+
+test("tdeeWindow: gaining 0.5 lb/wk on 3000 kcal → 2750 (below intake)", () => {
+  const r = C.tdeeWindow(steady(0.5, 3000), [], "2026-11-28", 42);
+  near(r.est, 2750, 1e-6);
+  assert.ok(r.est < r.intake);
+});
+
+test("tdeeWindow: missing calorie days are not zeros — intake stays at logged average", () => {
+  const d = series("2026-10-01", 60, (i) => (i % 5 === 0 ? { weight: 255 } : { calories: 2400, weight: 255 }));
+  const r = C.tdeeWindow(d, [], "2026-11-29", 28);
+  assert.equal(r.intake, 2400);
+  near(r.est, 2400);
+  assert.ok(r.coverage >= 0.8 && r.coverage < 1);
+});
+
+test("tdeeWindow: incomplete logging → insufficient, with reasons", () => {
+  const d = series("2026-10-01", 60, (i) => (i % 2 ? { weight: 255 } : { calories: 2400, weight: 255 }));
+  const r = C.tdeeWindow(d, [], "2026-11-29", 28);
+  assert.equal(r.quality, "insufficient");
+  assert.ok(r.problems.some((p) => /calories logged on 50%/.test(p)));
+});
+
+test("tdeeWindow: a long gap is flagged, not bridged silently", () => {
+  const d = steady(-1, 2000);
+  for (let i = 0; i < 10; i++) delete d[C.toKey(C.addDays(C.fromKey("2026-11-10"), i))];
+  const r = C.tdeeWindow(d, [], "2026-11-28", 28);
+  assert.equal(r.quality, "insufficient");
+  assert.ok(r.problems.some((p) => /10-day stretch without calories/.test(p)));
+  assert.ok(r.problems.some((p) => /10-day stretch without a weigh-in/.test(p)));
+});
+
+test("tdeeWindow: excluded period is removed from intake and weight and isn't a gap", () => {
+  const d = steady(-1, 2000);
+  // a 'surgery week' with odd intake and a fluid spike
+  for (let i = 0; i < 6; i++) d[C.toKey(C.addDays(C.fromKey("2026-11-10"), i))] = { calories: 900, weight: 275 };
+  const ev = [{ start: "2026-11-10", end: "2026-11-15", kind: "procedure", excludeFromTdee: true }];
+  const without = C.tdeeWindow(d, ev, "2026-11-28", 28);
+  near(without.est, 2500, 1e-6);
+  assert.equal(without.excludedDays, 6);
+  assert.equal(without.quality, "good");
+  const withIt = C.tdeeWindow(d, [], "2026-11-28", 28);
+  assert.ok(Math.abs(withIt.est - 2500) > 100);
+  // flagged-only events (excludeFromTdee:false) do not exclude
+  assert.equal(C.tdeeWindow(d, [{ ...ev[0], excludeFromTdee: false }], "2026-11-28", 28).excludedDays, 0);
+});
+
+test("tdeeWindow: 14-day windows are capped at 'low' (water-weight noise)", () => {
+  assert.equal(C.tdeeWindow(steady(-1, 2000), [], "2026-11-28", 14).quality, "low");
+});
+
+test("tdeeWindow: configurable rules and kcal per lb", () => {
+  const r = C.tdeeWindow(steady(-1, 2000), [], "2026-11-28", 28, { kcalPerLb: 3000 });
+  near(r.est, 2000 + 3000 / 7, 1e-6);
+  const strict = C.tdeeWindow(steady(-1, 2000), [], "2026-11-28", 28, { minDays: 40 });
+  assert.equal(strict.quality, "insufficient");
+});
+
+test("tdeeEndKey: ends yesterday until today's calories are logged", () => {
+  assert.equal(C.tdeeEndKey({}, "2026-12-06"), "2026-12-05");
+  assert.equal(C.tdeeEndKey({ "2026-12-06": { calories: 1 } }, "2026-12-06"), "2026-12-06");
+});
+
+test("workingMaintenance: manual override > 28-day > 42-day > initial setting", () => {
+  const good = (n, est) => ({ n, est, quality: "good" });
+  const bad = (n, est) => ({ n, est, quality: "insufficient" });
+  assert.deepEqual(C.workingMaintenance({ maintenanceOverride: 2600 }, [good(28, 2500)]).kcal, 2600);
+  assert.equal(C.workingMaintenance({ maintenanceOverride: "" }, [good(28, 2500), good(42, 2550)]).kcal, 2500);
+  assert.equal(C.workingMaintenance({ tdeePreferredWindow: 42 }, [good(28, 2500), good(42, 2550)]).kcal, 2550);
+  assert.equal(C.workingMaintenance({}, [bad(28, 2500), good(42, 2550)]).kcal, 2550);
+  const w = C.workingMaintenance({ maintenanceKcal: 2800 }, [bad(28, 2500), bad(42, 2550), good(14, 9)]);
+  assert.equal(w.kcal, 2800); assert.equal(w.source, "initial");
+});
+
+test("BMI: 264 lb at 74.5 in ≈ 33.4; BMI 30 ≈ 236.9 lb", () => {
+  near(C.bmi(264, 74.5), 33.44, 0.01);
+  near(C.weightAtBmi(30, 74.5), 236.85, 0.01);
+  assert.equal(C.bmi(264, ""), null);
+});
+
+test("weightTrend: regression over the window; null when too few or bunched weigh-ins", () => {
+  const t = C.weightTrend(steady(-1.5, 2000), "2026-11-28", 14);
+  near(t.lbPerWeek, -1.5, 1e-9);
+  assert.equal(C.weightTrend({ "2026-11-27": { weight: 1 }, "2026-11-28": { weight: 2 } }, "2026-11-28", 14), null);
+});
+
+test("monthlyWeights: calendar months, newest first, change vs previous month", () => {
+  const rows = C.monthlyWeights({ "2026-10-30": { weight: 270 }, "2026-10-31": { weight: 268 },
+                                  "2026-11-01": { weight: 266 }, "2026-11-02": { calories: 2000 } });
+  assert.deepEqual(rows.map((r) => [r.month, r.avg, r.count, r.change]), [["2026-11", 266, 1, -3], ["2026-10", 269, 2, null]]);
+});
+
+test("timeToGoal: straight line from current rate; none when not losing", () => {
+  const t = C.timeToGoal(265, 235, -1, "2026-12-06");
+  assert.equal(t.weeks, 30); assert.equal(t.date, "2027-07-04");
+  assert.equal(C.timeToGoal(265, 235, 0.2, "2026-12-06").weeks, null);
+  assert.equal(C.timeToGoal(230, 235, -1, "2026-12-06").weeks, 0);
+});
+
+test("weightTrend never bridges a gap longer than maxGap", () => {
+  const d = steady(-1, 2000);
+  for (let i = 0; i < 9; i++) delete d[C.toKey(C.addDays(C.fromKey("2026-11-12"), i))];
+  assert.equal(C.weightTrend(d, "2026-11-28", 28), null);
+  assert.ok(C.weightTrend(d, "2026-11-28", 28, null, 10));
+});

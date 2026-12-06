@@ -25,7 +25,7 @@ phones don't mix old and new files.
 ## Tests
 
     npm test               # calculations + import/restore (Node 18+)
-    npm run test:ui        # screen-by-screen comparison with the v1-live-baseline tag (needs Playwright + Chrome)
+    npm run test:ui        # unchanged screens vs v1-live-baseline, plus phone-size smoke test (Playwright + Chrome)
 
 To include real backups, keep them **outside** the repo and run
 `FLOWSHEET_BACKUPS=/path/to/folder npm test`.

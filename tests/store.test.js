@@ -93,3 +93,47 @@ test("lastExport is preserved from storage", () => {
   const old = Store.parseStored(read("synthetic-backup-oldest.json"));
   assert.equal("lastExport" in old, false);
 });
+
+/* ================= schema v2 ================= */
+test("v1 data upgrades to v2: user goals kept, new settings added, days untouched", () => {
+  const raw = read("synthetic-backup-a.json");
+  const src = JSON.parse(raw);
+  assert.equal(Store.needsSnapshot(raw), true);
+  const S = Store.parseStored(raw);
+  assert.equal(S.schemaVersion, 2);
+  assert.equal(S.goals.calories, 2000);        // user's value, not the default
+  assert.equal(S.goals.weightTarget, 240);
+  assert.equal(S.goals.heightIn, 74.5);        // new default filled in
+  assert.equal(S.goals.maintenanceKcal, 2800);
+  assert.deepEqual(S.events, []);
+  assert.deepEqual(S.days, src.days);
+  assert.equal(Store.needsSnapshot(Store.serialize(S)), false);  // only once
+});
+
+test("needsSnapshot ignores empty or corrupt storage", () => {
+  assert.equal(Store.needsSnapshot(null), false);
+  assert.equal(Store.needsSnapshot("{bad"), false);
+});
+
+test("v2 user settings survive save/reload, including a manual maintenance override", () => {
+  const S = Store.parseStored(read("synthetic-backup-a.json"));
+  S.goals.heightIn = 75; S.goals.maintenanceOverride = 2650;
+  S.events.push({ start: "2026-11-10", end: "2026-11-14", kind: "procedure", label: "x", excludeFromTdee: true });
+  const S2 = Store.parseStored(Store.serialize(S));
+  assert.deepEqual(S2, S);
+});
+
+test("restore merges exclusion periods without duplicates and takes v2 goals", () => {
+  const S = Store.blankState();
+  const ev = { start: "2026-11-10", end: "2026-11-14", kind: "illness", label: "flu", excludeFromTdee: true };
+  const backup = JSON.stringify({ schemaVersion: 2, goals: { heightIn: 75 }, days: {}, events: [ev] });
+  Store.mergeImport(S, backup);
+  Store.mergeImport(S, backup);
+  assert.equal(S.events.length, 1);
+  assert.equal(S.goals.heightIn, 75);
+});
+
+test("unknown future top-level keys are kept, not dropped", () => {
+  const S = Store.parseStored(JSON.stringify({ schemaVersion: 3, days: {}, plan: { a: 1 } }));
+  assert.deepEqual(S.plan, { a: 1 });
+});

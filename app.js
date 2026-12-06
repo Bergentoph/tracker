@@ -16,15 +16,21 @@ function trailingWeight(end,win,slack){ return Calc.trailingWeight(S.days,end,wi
 function pace(field,goal){ return Calc.pace(S.days,S.goals.weekStart,TODAY,field,goal); }
 
 /* ================= state ================= */
-var S = { goals:{}, days:{}, demo:false };
+var S = Store.blankState();
 var TODAY = toKey(new Date());
-var TAB = "checkin", RANGE = 90, TDEEWIN = 28;
+var TAB = "checkin", RANGE = 90;
 var entryDate = TODAY, entryWorkouts = [], armed = false, exportBuf = null;
 var storageOK = true;
 
 function loadState(){
   S = Store.blankState();
-  try{ S = Store.parseStored(localStorage.getItem(STORE)); }
+  try{
+    var raw = localStorage.getItem(STORE);
+    /* first launch after the v2 update: keep an untouched copy of the old data */
+    if(Store.needsSnapshot(raw) && !localStorage.getItem(Store.SNAPSHOT_KEY))
+      localStorage.setItem(Store.SNAPSHOT_KEY, raw);
+    S = Store.parseStored(raw);
+  }
   catch(e){ storageOK = false; }
 }
 function saveState(msg){
@@ -94,6 +100,7 @@ function chart(cfg){
     for(j=0;j<cfg.series[i].data.length;j++)
       if(cfg.series[i].data[j]!==null && cfg.series[i].data[j]!==undefined) all.push(cfg.series[i].data[j]);
   if(cfg.ref!==null && cfg.ref!==undefined && isFinite(cfg.ref)) all.push(cfg.ref);
+  (cfg.refs||[]).forEach(function(rf){ if(rf.v!==null&&rf.v!==undefined&&isFinite(rf.v)&&rf.include) all.push(rf.v); });
   if(!all.length||!n) return '<div class="fine" style="padding:18px 0">Nothing logged in this range yet.</div>';
   var min=Math.min.apply(null,all), max=Math.max.apply(null,all);
   if(cfg.zero) min=Math.min(0,min);
@@ -125,9 +132,11 @@ function chart(cfg){
              '" height="'+hh.toFixed(1)+'" fill="'+ser.color+'"/>';
       }
     } else {
-      var path="", pen=false;
+      /* lines break when more than `gap` days separate two points (default 7),
+         so a stretch with no entries shows as a gap, not a straight line */
+      var path="", last=null, gap=ser.gap===undefined?7:ser.gap;
       for(i=0;i<n;i++){ if(d[i]===null||d[i]===undefined) continue;
-        path += (pen?"L":"M")+X(i).toFixed(1)+" "+Y(d[i]).toFixed(1)+" "; pen=true; }
+        path += ((last!==null && (gap===null || i-last<=gap))?"L":"M")+X(i).toFixed(1)+" "+Y(d[i]).toFixed(1)+" "; last=i; }
       if(path) out+='<path d="'+path.trim()+'" fill="none" stroke="'+ser.color+'" stroke-width="'+
                     (ser.width||2)+'" stroke-linejoin="round" stroke-linecap="round"/>';
     }
@@ -135,6 +144,13 @@ function chart(cfg){
   if(cfg.ref!==null && cfg.ref!==undefined && isFinite(cfg.ref))
     out+='<line x1="'+L+'" y1="'+Y(cfg.ref).toFixed(1)+'" x2="'+(W-R)+'" y2="'+Y(cfg.ref).toFixed(1)+
          '" stroke="#0f172a" stroke-width="1" stroke-dasharray="4 4"/>';
+  (cfg.refs||[]).forEach(function(rf){
+    if(rf.v===null||rf.v===undefined||!isFinite(rf.v)||rf.v<min||rf.v>max) return;
+    out+='<line x1="'+L+'" y1="'+Y(rf.v).toFixed(1)+'" x2="'+(W-R)+'" y2="'+Y(rf.v).toFixed(1)+
+         '" stroke="'+rf.color+'" stroke-width="1" stroke-dasharray="2 3"/>'+
+         '<text x="'+(W-R-2)+'" y="'+(Y(rf.v)-3).toFixed(1)+'" text-anchor="end" font-family="ui-monospace,monospace" '+
+         'font-size="10" fill="'+rf.color+'">'+esc(rf.label)+'</text>';
+  });
   out+='<rect id="hit-'+cfg.id+'" x="'+L+'" y="0" width="'+(W-L-R)+'" height="'+H+'" fill="transparent"/>';
   out+='</svg>';
   CHARTS[cfg.id]={ labels:labels, series:cfg.series, dp:cfg.dp||0 };
@@ -171,7 +187,11 @@ function wireCharts(){
 function allKeys(){ return Calc.allKeys(S.days); }
 function spanDays(){ return Calc.spanDays(S.days,TODAY); }
 function seriesFor(range){ return Calc.seriesFor(S.days,TODAY,range); }
-function tdee(){ return Calc.tdee(S.days,TODAY,TDEEWIN); }
+function kcalPerLb(){ return num(S.goals.kcalPerLb)||KCAL_PER_LB; }
+function tdeeRules(){ var g=S.goals;
+  return { minDays:g.tdeeMinDays, minCalCoverage:g.tdeeMinCoverage, minWeighInRate:g.tdeeMinWeighInRate,
+           maxGapDays:g.tdeeMaxGap, kcalPerLb:g.kcalPerLb }; }
+function tdeeResults(){ return Calc.tdeeAll(S.days,S.events,TODAY,tdeeRules()); }
 function ledger(){ return Calc.ledger(S.days,S.goals.weekStart,TODAY); }
 function kcalPerStep(){ return Calc.kcalPerStep(S.days,TODAY); }
 
@@ -307,28 +327,13 @@ function viewDash(){
         '<div class="sub">'+sess+' session'+(sess===1?"":"s")+' \u00b7 goal '+fmt(bg)+'</div>');
   out+='</div>';
 
-  var t=tdee(), body;
-  if(!t){
-    body='<p>Log weight and calories for about two weeks and this fills in: it works backwards from what you ate '+
-         'and what the scale did to estimate the intake that holds you steady.</p>';
-  } else {
-    body='<div class="grid g3">'+
-      '<div><div class="eyebrow">Maintenance, estimated</div>'+big(fmt(Math.round(t.est/10)*10),"kcal/day")+
-        '<div class="sub">ate '+fmt(Math.round(t.intake))+' \u00b7 '+signed(-t.delta,1)+' lb over '+t.n+' days</div></div>'+
-      '<div><div class="eyebrow">To lose '+fmt(S.goals.lossRate,1)+' lb/wk</div>'+
-        big(fmt(Math.round((t.est-(num(S.goals.lossRate)||0)*500)/10)*10),"kcal/day")+
-        '<div class="sub">your goal is set to '+fmt(cg)+'</div></div>'+
-      '<div><div class="eyebrow">Actual rate</div>'+big(signed(-t.rate,2),"lb/wk",t.rate>0?"good":"bad")+
-        '<div class="sub">'+t.logged+'/'+t.n+' days of intake logged</div></div></div>'+
-      (t.coverage<0.6? '<div class="sub warn">Fewer than 60% of days have intake logged \u2014 treat the estimate as rough.</div>':'');
-  }
-  out+=card("What your body is actually doing",
-        seg("tdeewin",[["14d",14],["28d",28],["56d",56],["90d",90]],TDEEWIN), body);
+  out+=maintenanceCard();
 
-  if(t && t.logged>=10){
-    var target=num(S.goals.lossRate)||0, diff=t.rate-target, kc=diff*KCAL_PER_LB, kps=kcalPerStep();
+  var res=tdeeResults(), wm=Calc.workingMaintenance(S.goals,res), pw=wm.window;
+  if(pw && pw.quality==="good" && pw.lbPerWeek!==null){
+    var target=num(S.goals.lossRate)||0, rate=-pw.lbPerWeek, diff=rate-target, kc=diff*kcalPerLb(), kps=kcalPerStep();
     var txt;
-    if(diff>0.15) txt="You're dropping about "+fmt(t.rate,2)+" lb/wk against a "+fmt(target,1)+
+    if(diff>0.15) txt="You're dropping about "+fmt(rate,2)+" lb/wk against a "+fmt(target,1)+
       " lb/wk target. That's roughly "+fmt(Math.round(Math.abs(kc)/50)*50)+
       " kcal of slack across the week \u2014 a bigger dinner or a rest day fits without moving the trend.";
     else if(diff<-0.15) txt="You're running about "+fmt(Math.abs(diff),2)+" lb/wk behind target. Closing it takes roughly "+
@@ -338,7 +343,8 @@ function viewDash(){
       " lb/wk target. Nothing to change \u2014 keep the inputs where they are.";
     out+=card("Where that leaves you",null,
       big((kc>0?"+":"")+fmt(Math.round(kc/50)*50),"kcal of room this week",kc>0?"good":"bad")+
-      '<p>'+txt+'</p><div class="sub">Step conversion assumes \u2248'+kps.toFixed(3)+' kcal/step at '+fmt(wNow,0)+' lb.</div>');
+      '<p>'+txt+'</p><div class="sub">Based on the '+pw.n+'-day weight trend. Step conversion assumes \u2248'+
+      kps.toFixed(3)+' kcal/step at '+fmt(wNow,0)+' lb.</div>');
   }
 
   var s=seriesFor(RANGE), charts;
@@ -375,17 +381,115 @@ function viewDash(){
   return out;
 }
 
+/* ---------- Phase 1: maintenance estimate ---------- */
+function shortDate(k){ var d=fromKey(k); return (d.getMonth()+1)+"/"+d.getDate(); }
+var QUALITY={ good:["Good","good"], low:["Rough","warn"], insufficient:["Not enough data","bad"] };
+function maintenanceCard(){
+  var res=tdeeResults(), wm=Calc.workingMaintenance(S.goals,res), k=kcalPerLb();
+  var src = wm.source==="manual" ? "Manual override (set on the Data tab)."
+    : wm.source==="estimated" ? "From the "+wm.window.n+"-day estimate \u2014 data quality "+QUALITY[wm.window.quality][0].toLowerCase()+
+        (wm.window.ci!==null? ", \u00b1"+fmt(Math.round(wm.window.ci/10)*10)+" kcal (95% range)":"")+"."
+    : wm.source==="initial" ? "Your starting setting. Neither the 28- nor the 42-day window has enough consistent logging for an estimate yet."
+    : "No estimate yet.";
+  var loss=num(S.goals.lossRate)||0;
+  var top='<div class="grid g2">'+
+    '<div><div class="eyebrow">Working maintenance</div>'+
+      big(wm.kcal!==null? fmt(Math.round(wm.kcal/10)*10):"\u2014","kcal/day")+'<div class="sub">'+src+'</div></div>'+
+    '<div><div class="eyebrow">To lose '+fmt(loss,1)+' lb/wk</div>'+
+      big(wm.kcal!==null? fmt(Math.round((wm.kcal-loss*k/7)/10)*10):"\u2014","kcal/day")+
+      '<div class="sub">your calorie goal is set to '+fmt(num(S.goals.calories))+'</div></div></div>';
+  var rows=res.map(function(r){
+    var q=QUALITY[r.quality], ok=r.quality!=="insufficient";
+    return '<tr><td>'+r.n+'d</td>'+
+      '<td>'+(ok? fmt(Math.round(r.est/10)*10)+(r.ci!==null?'<span style="color:var(--mute)"> \u00b1'+fmt(Math.round(r.ci/10)*10)+'</span>':''):"\u2014")+'</td>'+
+      '<td class="'+q[1]+'">'+q[0]+'</td>'+
+      '<td>'+(r.lbPerWeek===null?"\u2014":signed(r.lbPerWeek,2))+'</td>'+
+      '<td>'+fmt(r.intake)+'</td><td>'+Math.round(r.coverage*100)+'%</td><td>'+r.weighIns+'</td>'+
+      '<td>'+shortDate(r.start)+'\u2013'+shortDate(r.end)+'</td></tr>';
+  }).join("");
+  var notes=res.filter(function(r){ return r.problems.length || r.quality==="low" || r.excludedDays; }).map(function(r){
+    var bits=[];
+    if(r.problems.length) bits.push(r.problems.join("; ")+(r.est!==null? " \u2014 raw calculation "+fmt(Math.round(r.est/10)*10)+" kcal, not reliable":""));
+    if(r.quality==="low") bits.push(r.n<28? "short window: water and glycogen shifts can move this by several hundred kcal":"wide uncertainty range");
+    if(r.excludedDays) bits.push(r.excludedDays+" day"+(r.excludedDays===1?"":"s")+" in left-out periods");
+    return '<div><strong>'+r.n+'-day:</strong> '+esc(bits.join(". "))+'.</div>';
+  }).join("");
+  var end=res[0].end;
+  var body=top+
+    '<div class="scroll" style="margin-top:16px"><table><thead><tr>'+
+    ["Window","Maint.","Quality","lb/wk","Avg kcal","Logged","Weigh-ins","Dates"].map(function(h){return '<th>'+h+'</th>';}).join("")+
+    '</tr></thead><tbody>'+rows+'</tbody></table></div>'+
+    (notes? '<div class="fine" style="margin-top:10px;line-height:1.6">'+notes+'</div>':'')+
+    '<p class="fine">Calculated '+esc(TODAY)+' from days through '+esc(end)+
+    (end!==TODAY? ' (today is left out until its calories are logged)':'')+
+    '. Maintenance = average <em>logged</em> intake \u2212 weight trend \u00d7 '+fmt(k)+' kcal/lb, with the trend fitted by '+
+    'regression across actual dates. Days without calories are skipped, never counted as zero. Workout calories are not '+
+    'added \u2014 they\u2019re already reflected in what the scale did. The '+fmt(k)+' kcal/lb figure is an approximation: '+
+    'early in a deficit, and around salty or high-carb days, water and glycogen move the scale more than fat does, and '+
+    'under-logged intake pulls the estimate down. Rules and left-out periods are on the Data tab.</p>';
+  return card("Maintenance calories \u00b7 estimate",null,body);
+}
+
+/* ---------- Phase 1: weight analytics ---------- */
 function viewWeight(){
-  var wNow=trailingWeight(fromKey(TODAY)), a=allKeys().slice().reverse(), last=null, i;
-  for(i=0;i<a.length;i++){ if(GET.weight(S.days[a[i]])!==null){ last=GET.weight(S.days[a[i]]); break; } }
-  var tgt=num(S.goals.weightTarget), s=seriesFor(RANGE);
+  var g=S.goals, wNow=trailingWeight(fromKey(TODAY)), a=allKeys().slice().reverse(), last=null, lastKey=null, i;
+  for(i=0;i<a.length;i++){ if(GET.weight(S.days[a[i]])!==null){ last=GET.weight(S.days[a[i]]); lastKey=a[i]; break; } }
+  var tgt=num(g.weightTarget), h=num(g.heightIn), start=num(g.startWeight), s=seriesFor(RANGE);
+  var end=lastKey||TODAY, gapMax=num(g.tdeeMaxGap)||7,
+      t14=Calc.weightTrend(S.days,end,14,null,gapMax), t28=Calc.weightTrend(S.days,end,28,null,gapMax);
+  var bmiNow=Calc.bmi(wNow,h), bmiGoal=Calc.bmi(tgt,h), w30=Calc.weightAtBmi(30,h);
+  var lost=(start!==null&&wNow!==null)? start-wNow : null;
+  var ttg=Calc.timeToGoal(wNow,tgt,t28?t28.lbPerWeek:null,TODAY);
+  function tile(label,kind,val,unit,sub,tone){
+    return '<div><div class="eyebrow">'+label+' <span style="color:var(--mute)">\u00b7 '+kind+'</span></div>'+
+      big(val,unit,tone)+(sub?'<div class="sub">'+sub+'</div>':'')+'</div>';
+  }
+  function trendTile(label,t){
+    return tile(label,"calculated", t? signed(t.lbPerWeek,2):"\u2014","lb/wk",
+      t? t.n+" weigh-ins, "+shortDate(t.start)+"\u2013"+shortDate(t.end) : "not enough weigh-ins, or a gap longer than "+gapMax+" days",
+      t? (t.lbPerWeek<0?"good":"bad") : "");
+  }
   var out='<div class="grid g3">'+
-    card("7-day average",null,big(fmt(wNow,1),"lb"))+
-    card("Last entry",null,big(fmt(last,1),"lb"))+
-    card("To target",null,big((tgt&&wNow)?fmt(wNow-tgt,1):"\u2014","lb"))+'</div>';
-  out+=card("Trend",seg("range",RANGES,RANGE), s? chart({id:"w1",labels:s.labels,h:210,dp:1,ref:tgt,series:[
+    card("7-day average",null,big(fmt(wNow,1),"lb")+'<div class="sub">calculated from recorded weights</div>')+
+    card("Last entry",null,big(fmt(last,1),"lb")+'<div class="sub">recorded'+(lastKey?' '+esc(lastKey):'')+'</div>')+
+    card("To target",null,big((tgt&&wNow)?fmt(wNow-tgt,1):"\u2014","lb")+'<div class="sub">goal '+fmt(tgt,1)+' lb</div>')+'</div>';
+
+  out+=card("Progress",null,'<div class="grid g2">'+
+    tile("Change since start","calculated", lost!==null? signed(-lost,1):"\u2014","lb",
+      start!==null? "from "+fmt(start,1)+" lb on "+esc(g.startDate||"start")+(lost!==null? " \u00b7 "+signed(-lost/start*100,1)+"% of starting weight":"") : "set a starting weight on the Data tab",
+      lost===null?"":(lost>0?"good":"bad"))+
+    tile("BMI now","calculated", bmiNow!==null? fmt(bmiNow,1):"\u2014","",
+      h? "7-day average at "+fmt(h,1)+" in" : "add your height on the Data tab", bmiNow===null?"":(bmiNow<30?"good":""))+
+    tile("BMI below 30","calculated", w30!==null? fmt(w30,1):"\u2014","lb",
+      (w30!==null&&wNow!==null)? (wNow>=w30? fmt(wNow-w30,1)+" lb to go" : fmt(w30-wNow,1)+" lb under") : "",
+      "")+
+    tile("BMI at goal","calculated", bmiGoal!==null? fmt(bmiGoal,1):"\u2014","",
+      tgt? "at "+fmt(tgt,1)+" lb"+(bmiGoal!==null&&bmiGoal>=30?" \u2014 still \u2265 30":"") : "set a goal weight", bmiGoal!==null&&bmiGoal>=30?"warn":"")+
+    trendTile("14-day trend",t14)+trendTile("28-day trend",t28)+
+    tile("Time to goal","estimate", ttg&&ttg.weeks!==null? fmt(ttg.weeks,0):"\u2014", ttg&&ttg.weeks!==null?"weeks":"",
+      ttg&&ttg.weeks!==null&&ttg.weeks>0? "around "+esc(ttg.date)+" if the 28-day trend held in a straight line" :
+      ttg&&ttg.weeks===0? "at or below goal" :
+      (ttg? "the 28-day trend isn\u2019t heading down" : "needs a 28-day trend and a goal weight"))+
+    '</div><p class="fine">Recorded = what you entered. Calculated = arithmetic on your entries. Estimate = depends on assumptions '+
+    'and is not a prediction. Trends are regression lines across actual dates, so a missing day isn\u2019t treated as a zero.</p>');
+
+  out+=card("Trend",seg("range",RANGES,RANGE), s? chart({id:"w1",labels:s.labels,h:210,dp:1,ref:tgt,
+      refs:[{v:w30,label:"BMI 30",color:"#b45309",include:true}],series:[
       {name:"daily",data:s.weight,color:"#cbd5e1",width:1},
-      {name:"7-day",data:s.wAvg,color:"#0f172a",width:2.6}]}) : '<div class="fine">Nothing logged yet.</div>');
+      {name:"7-day",data:s.wAvg,color:"#0f172a",width:2.6}]})+
+      '<div class="fine">Lines break where there are more than 7 days without a weigh-in. Dashed black: goal. Dotted amber: BMI 30.</div>'
+      : '<div class="fine">Nothing logged yet.</div>');
+
+  var mrows=Calc.monthlyWeights(S.days).slice(0,18).map(function(r){
+    var d=fromKey(r.month+"-01");
+    return '<tr><td>'+d.toLocaleDateString(undefined,{month:"short",year:"numeric"})+'</td><td>'+fmt(r.avg,1)+'</td>'+
+      '<td class="'+(r.change===null?"":(r.change<0?"good":"bad"))+'">'+signed(r.change,1)+'</td>'+
+      '<td style="color:var(--mute)">'+r.count+'</td></tr>'; }).join("");
+  out+=card("Month by month",null,'<div class="scroll"><table><thead><tr>'+
+    ["Month","Avg wt","Change","Weigh-ins"].map(function(x){return '<th>'+x+'</th>';}).join("")+
+    '</tr></thead><tbody>'+(mrows||'<tr><td colspan="4" class="fine">No weights yet.</td></tr>')+'</tbody></table></div>'+
+    '<p class="fine">Averages of the weigh-ins in each calendar month. A month with only a few weigh-ins is a rough number.</p>');
+
   out+=card("Now vs then",null,compare("weight")+
     '<p class="fine">Both columns are 7-day averages, so a heavy-salt Saturday doesn\u2019t masquerade as progress.</p>');
   return out;
@@ -462,6 +566,51 @@ function viewData(){
       '<option value="1"'+(+S.goals.weekStart===1?" selected":"")+'>Monday</option></select></div></label>'+
     '</div>');
 
+  out+=card("Body & starting point",null,
+    '<div class="grid g2">'+
+    gf("heightIn","Height","in","0.5")+gf("startWeight","Starting weight","lb","0.1")+
+    '<label class="f"><div class="eyebrow">Start date</div><div class="inp">'+
+      '<input id="g-startDate" type="date" value="'+esc(S.goals.startDate)+'"></div></label>'+
+    '</div>');
+
+  out+=card("Maintenance estimate",null,
+    '<div class="grid g2">'+
+    gf("maintenanceKcal","Initial maintenance estimate","kcal","10")+
+    gf("maintenanceOverride","Manual override (blank = automatic)","kcal","10")+
+    '<label class="f"><div class="eyebrow">Preferred window</div><div class="inp">'+
+      '<select id="g-tdeePreferredWindow"><option value="28"'+(+S.goals.tdeePreferredWindow!==42?" selected":"")+'>28 days, then 42</option>'+
+      '<option value="42"'+(+S.goals.tdeePreferredWindow===42?" selected":"")+'>42 days, then 28</option></select></div></label>'+
+    gf("kcalPerLb","Energy per pound","kcal/lb","50")+
+    gf("tdeeMinDays","Minimum usable days","days","1")+
+    gfPct("tdeeMinCoverage","Minimum calorie logging")+
+    gf("tdeeMinWeighInRate","Minimum weigh-ins per day","/day","0.05")+
+    gf("tdeeMaxGap","Longest allowed gap","days","1")+
+    '</div><p class="fine">An estimate is only used when its window meets every rule. 0.3 weigh-ins per day is about two '+
+    'a week. The initial estimate is used until the 28- or 42-day window qualifies; a manual override always wins.</p>');
+
+  var evs=(S.events||[]).map(function(e,i){ return {e:e,i:i}; })
+    .sort(function(x,y){ return x.e.start<y.e.start?1:-1; });
+  out+=card("Periods left out of estimates",null,
+    (evs.length? '<div class="scroll"><table><thead><tr>'+["Dates","Type","Note","Left out",""].map(function(x){return '<th>'+x+'</th>';}).join("")+
+      '</tr></thead><tbody>'+evs.map(function(o){ var e=o.e;
+        return '<tr><td>'+esc(e.start)+(e.end&&e.end!==e.start?' \u2192 '+esc(e.end):'')+'</td><td>'+esc(EVENT_KINDS[e.kind]||e.kind||"")+
+          '</td><td style="white-space:normal;text-align:left">'+esc(e.label||"")+'</td><td>'+(e.excludeFromTdee===false?"no":"yes")+
+          '</td><td><button class="x" data-act="ev-del" data-v="'+o.i+'">\u00d7</button></td></tr>'; }).join("")+
+      '</tbody></table></div>' : '<p class="fine" style="margin-top:0">None yet.</p>')+
+    '<div class="grid g2" style="margin-top:12px">'+
+      '<label class="f"><div class="eyebrow">From</div><div class="inp"><input id="ev-start" type="date" max="'+TODAY+'"></div></label>'+
+      '<label class="f"><div class="eyebrow">To</div><div class="inp"><input id="ev-end" type="date"></div></label>'+
+      '<label class="f"><div class="eyebrow">Type</div><div class="inp"><select id="ev-kind">'+
+        Object.keys(EVENT_KINDS).map(function(k){ return '<option value="'+k+'">'+EVENT_KINDS[k]+'</option>'; }).join("")+
+      '</select></div></label>'+
+      '<label class="f"><div class="eyebrow">Note</div><div class="inp"><input id="ev-label" type="text" placeholder="optional" style="font-family:var(--sans);font-size:16px"></div></label>'+
+    '</div>'+
+    '<label class="fine" style="display:flex;gap:8px;align-items:center;margin-bottom:12px">'+
+      '<input id="ev-excl" type="checkbox" checked style="width:20px;height:20px"> Leave these days out of maintenance estimates</label>'+
+    '<button class="btn ghost" data-act="ev-add">Add period</button>'+
+    '<p class="fine">For illness, procedures, travel or big fluid shifts. Days in a left-out period are removed from both '+
+    'intake and weight when estimating maintenance; your entries themselves are kept and still shown everywhere else.</p>');
+
   var buttons='<button class="btn ghost" data-act="exp-csv">Export CSV</button> '+
     '<button class="btn ghost" data-act="exp-json">Export backup</button> '+
     '<button class="btn ghost" data-act="imp">Restore backup</button> '+
@@ -494,6 +643,15 @@ function viewData(){
     '</tr></thead><tbody>'+(rows||'<tr><td colspan="6" class="fine">Nothing logged yet.</td></tr>')+
     '</tbody></table></div>');
   return out;
+}
+var EVENT_KINDS={ procedure:"Procedure", illness:"Illness", injury:"Injury", travel:"Travel / vacation",
+                  fluid:"Fluid shift", other:"Other" };
+var PCT_KEYS={ tdeeMinCoverage:1 };
+function gfPct(key,label){
+  var v=num(S.goals[key]);
+  return '<label class="f"><div class="eyebrow">'+label+'</div><div class="inp">'+
+    '<input id="g-'+key+'" type="number" step="5" inputmode="decimal" value="'+(v===null?"":Math.round(v*100))+
+    '"><span class="u2">% of days</span></div></label>';
 }
 function gf(key,label,unit,step){
   return '<label class="f"><div class="eyebrow">'+label+'</div><div class="inp">'+
@@ -535,16 +693,23 @@ function render(){
 function wireInputs(){
   var de=document.getElementById("entry-date");
   if(de) de.addEventListener("change",function(){ entryDate=this.value||TODAY; loadEntry(); render(); });
-  ["calories","steps","burn","lossRate","weightTarget"].forEach(function(k){
+  ["calories","steps","burn","lossRate","weightTarget","heightIn","startWeight","maintenanceKcal","maintenanceOverride",
+   "kcalPerLb","tdeeMinDays","tdeeMinCoverage","tdeeMinWeighInRate","tdeeMaxGap"].forEach(function(k){
     var el=document.getElementById("g-"+k);
     if(el) el.addEventListener("change",function(){
       var v=num(this.value);
-      S.goals[k] = (k==="weightTarget") ? (v===null?"":v) : (v===null?DEFAULTS[k]:v);
-      saveState("Goal saved");
+      if(v!==null && PCT_KEYS[k]) v=v/100;
+      if(v!==null && v<0) v=null;
+      S.goals[k] = (k==="weightTarget"||k==="maintenanceOverride") ? (v===null?"":v) : (v===null?DEFAULTS[k]:v);
+      saveState("Saved");
     });
   });
   var ws=document.getElementById("g-weekStart");
   if(ws) ws.addEventListener("change",function(){ S.goals.weekStart=+this.value; saveState("Goal saved"); render(); });
+  var pw=document.getElementById("g-tdeePreferredWindow");
+  if(pw) pw.addEventListener("change",function(){ S.goals.tdeePreferredWindow=+this.value; saveState("Saved"); });
+  var sd=document.getElementById("g-startDate");
+  if(sd) sd.addEventListener("change",function(){ S.goals.startDate=this.value||DEFAULTS.startDate; saveState("Saved"); });
   var fi=document.getElementById("file-in");
   if(fi) fi.addEventListener("change",function(){
     var f=this.files&&this.files[0]; if(!f) return;
@@ -580,7 +745,6 @@ document.addEventListener("click",function(ev){
 
   if(act==="tab"){ TAB=v; if(v==="checkin"){ entryDate=TODAY; loadEntry(); } render(); }
   else if(act==="range"){ RANGE = v==="null"? null : +v; render(); }
-  else if(act==="tdeewin"){ TDEEWIN=+v; render(); }
   else if(act==="wo-add"){
     readWorkoutInputs();
     var n=document.getElementById("d-name").value, m=document.getElementById("d-min").value,
@@ -602,12 +766,23 @@ document.addEventListener("click",function(ev){
         c=num(document.getElementById("in-cal").value), st=num(document.getElementById("in-steps").value);
     if(w!==null) rec.weight=w; if(c!==null) rec.calories=c; if(st!==null) rec.steps=st;
     var wo=entryWorkouts.filter(function(x){ return x.name || num(x.kcal)!==null; })
-      .map(function(x){ return {name:x.name||"Workout",minutes:num(x.minutes),kcal:num(x.kcal)||0}; });
+      .map(function(x){ return {name:x.name||"Workout",minutes:num(x.minutes),kcal:num(x.kcal)}; });
     if(wo.length) rec.workouts=wo;
     var has=false, kk; for(kk in rec){ has=true; break; }
     if(has) S.days[entryDate]=rec; else delete S.days[entryDate];
     saveState(); loadEntry(); render();
   }
+  else if(act==="ev-add"){
+    var es=document.getElementById("ev-start").value, ee=document.getElementById("ev-end").value||es;
+    if(!es){ toast("Pick a start date"); return; }
+    if(ee<es){ var tmp=es; es=ee; ee=tmp; }
+    if(!S.events) S.events=[];
+    S.events.push({ start:es, end:ee, kind:document.getElementById("ev-kind").value,
+                    label:document.getElementById("ev-label").value.trim(),
+                    excludeFromTdee:document.getElementById("ev-excl").checked });
+    saveState("Period added"); render();
+  }
+  else if(act==="ev-del"){ S.events.splice(+v,1); saveState("Removed"); render(); }
   else if(act==="edit"){ entryDate=v; loadEntry(); TAB="checkin"; render(); }
   else if(act==="exp-csv"){
     var rows=[["date","weight","calories","steps","workout_kcal","workouts"].join(",")];
@@ -615,7 +790,7 @@ document.addEventListener("click",function(ev){
       var r=S.days[k];
       rows.push([k, r.weight===undefined?"":r.weight, r.calories===undefined?"":r.calories,
         r.steps===undefined?"":r.steps, dayBurn(r)===null?"":dayBurn(r),
-        '"'+(r.workouts||[]).map(function(x){ return x.name+":"+(x.minutes||"")+"m:"+x.kcal; }).join("|")+'"'].join(","));
+        '"'+(r.workouts||[]).map(function(x){ return x.name+":"+(x.minutes||"")+"m:"+(x.kcal===null||x.kcal===undefined?"":x.kcal); }).join("|")+'"'].join(","));
     });
     exportBuf={name:"checkin-"+TODAY+".csv",body:rows.join("\n"),type:"text/csv"}; render();
   }
@@ -654,7 +829,9 @@ document.addEventListener("click",function(ev){
   }
   else if(act==="imp"){ document.getElementById("file-in").click(); }
   else if(act==="erase"){
-    if(armed){ S.days={}; S.demo=false; armed=false; saveState("Erased"); loadEntry(); render(); }
+    if(armed){
+      try{ localStorage.setItem(Store.ERASE_SNAPSHOT_KEY, Store.serialize(S)); }catch(e){}
+      S.days={}; S.events=[]; S.demo=false; armed=false; saveState("Erased"); loadEntry(); render(); }
     else { armed=true; render(); setTimeout(function(){ if(armed){ armed=false; if(TAB==="data") render(); } },5000); }
   }
   else if(act==="sample"){ loadSample(); }

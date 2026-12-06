@@ -1,0 +1,89 @@
+"""Phone-sized smoke test of the current app (no baseline needed).
+
+Seeds v1 data, then checks: every tab renders with no console errors; a one-time
+pre-v2 snapshot equal to the original data is written; saving keeps all old days;
+a left-out period can be added on the Data tab and survives reload; settings save;
+a blank workout kcal is stored as blank. Saves full-page screenshots.
+
+    python3 tests/ui_smoke.py                      # synthetic data
+    FLOWSHEET_BACKUPS=/path python3 tests/ui_smoke.py   # real backups (kept outside the repo)
+"""
+import json, os, sys, glob, tempfile
+from playwright.sync_api import sync_playwright
+sys.path.insert(0, os.path.dirname(__file__))
+from ui_equivalence import serve, merged, ROOT, TABS, FIXED_NOW
+
+SHOTS = os.environ.get("SHOTS", os.path.join(tempfile.gettempdir(), "flowsheet-shots"))
+
+
+def check(cond, msg, fails):
+    print(("  ok   " if cond else "  FAIL ") + msg)
+    if not cond: fails.append(msg)
+
+
+def run(browser, url, name, state):
+    fails = []
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, locale="en-US", timezone_id="America/Chicago")
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+    page.clock.set_fixed_time(FIXED_NOW)
+    raw = json.dumps(state)
+    page.add_init_script("if(!sessionStorage.getItem('seeded')){localStorage.setItem('dailyCheckin.v1',%s);"
+                         "sessionStorage.setItem('seeded','1');}" % json.dumps(raw))
+    page.goto(url); page.wait_for_selector("#tabs button")
+    print(f"[{name}]")
+    snap = page.evaluate("()=>localStorage.getItem('dailyCheckin.v1.pre-v2')")
+    check(snap == raw, "pre-v2 snapshot equals the original stored data", fails)
+    for t in TABS:
+        page.click(f'#tabs button[data-v="{t}"]')
+        page.screenshot(path=os.path.join(SHOTS, f"{name}-p1-{t}.png"), full_page=True)
+    # add a left-out period
+    page.click('#tabs button[data-v="data"]')
+    page.fill("#ev-start", "2026-11-10"); page.fill("#ev-end", "2026-11-14")
+    page.select_option("#ev-kind", "procedure"); page.fill("#ev-label", "test period")
+    page.click('button[data-act="ev-add"]')
+    page.fill("#g-heightIn", "74.5"); page.dispatch_event("#g-heightIn", "change")
+    page.fill("#g-maintenanceOverride", ""); page.dispatch_event("#g-maintenanceOverride", "change")
+    page.fill("#g-tdeeMinCoverage", "75"); page.dispatch_event("#g-tdeeMinCoverage", "change")
+    # save a day with a workout that has no kcal
+    page.click('#tabs button[data-v="checkin"]')
+    page.fill("#in-weight", "263.8"); page.fill("#in-cal", "2050")
+    page.fill("#d-name", "Walk"); page.fill("#d-min", "30")
+    page.click('button[data-act="save-day"]')
+    page.reload(); page.wait_for_selector("#tabs button")
+    S = json.loads(page.evaluate("()=>localStorage.getItem('dailyCheckin.v1')"))
+    check(S.get("schemaVersion") == 2, "stored data is schema v2", fails)
+    old_days = state["days"] if state else {}
+    check(all(S["days"].get(k) == v for k, v in old_days.items() if k != "2026-12-06"), "every original day still stored unchanged", fails)
+    check(S["days"]["2026-12-06"]["workouts"] == [{"name": "Walk", "minutes": 30, "kcal": None}], "blank workout kcal stored as blank", fails)
+    check(any(e.get("label") == "test period" and e.get("excludeFromTdee") for e in S.get("events", [])), "left-out period saved and survives reload", fails)
+    check(S["goals"]["tdeeMinCoverage"] == 0.75, "percent setting stored as a fraction", fails)
+    if state: check(S["goals"]["calories"] == state["goals"].get("calories", 2500), "existing goals untouched", fails)
+    page.click('#tabs button[data-v="dash"]')
+    page.screenshot(path=os.path.join(SHOTS, f"{name}-p1-dash-after.png"), full_page=True)
+    check(not errors, "no console errors" + (": " + "; ".join(errors[:3]) if errors else ""), fails)
+    ctx.close()
+    return fails
+
+
+def main():
+    os.makedirs(SHOTS, exist_ok=True)
+    srv, url = serve(ROOT)
+    fx = os.path.join(ROOT, "tests", "fixtures")
+    sets = [("synthetic", merged(sorted(glob.glob(os.path.join(fx, "synthetic-backup-*.json")))))]
+    if os.environ.get("FLOWSHEET_BACKUPS"):
+        sets.append(("real", merged(sorted(glob.glob(os.path.join(os.environ["FLOWSHEET_BACKUPS"], "*.json"))))))
+    fails = []
+    with sync_playwright() as p:
+        b = p.chromium.launch(executable_path=os.environ.get("CHROME", "/usr/bin/google-chrome"))
+        for name, st in sets: fails += run(b, url, name, st)
+        b.close()
+    srv.shutdown()
+    print("screenshots:", SHOTS); print("PASS" if not fails else "FAIL")
+    sys.exit(1 if fails else 0)
+
+
+if __name__ == "__main__":
+    main()
