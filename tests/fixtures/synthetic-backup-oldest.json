@@ -1,0 +1,67 @@
+{
+  "goals": {
+    "calories": 2500,
+    "steps": 10000
+  },
+  "days": {
+    "2026-08-10": {
+      "weight": 268.0,
+      "calories": 2900,
+      "steps": 14476,
+      "workouts": [
+        {
+          "name": "Upper body",
+          "minutes": 48,
+          "kcal": 314
+        }
+      ]
+    },
+    "2026-08-11": {
+      "weight": 268.2,
+      "calories": 2000,
+      "steps": 10237
+    },
+    "2026-08-12": {
+      "weight": 267.7,
+      "calories": 2450,
+      "steps": 12414,
+      "workouts": [
+        {
+          "name": "Indoor cycle",
+          "minutes": 48,
+          "kcal": 476
+        }
+      ]
+    },
+    "2026-08-13": {
+      "weight": 268.0,
+      "calories": 2600,
+      "steps": 14347,
+      "workouts": [
+        {
+          "name": "Cycle",
+          "minutes": 16,
+          "kcal": 119
+        },
+        {
+          "name": "Cycle ",
+          "minutes": 12,
+          "kcal": 107
+        }
+      ]
+    },
+    "2026-08-14": {
+      "weight": 268.5,
+      "calories": 2450,
+      "steps": 8474,
+      "workouts": [
+        {
+          "name": "Legs",
+          "minutes": 48,
+          "kcal": 341
+        }
+      ]
+    }
+  },
+  "demo": false
+}

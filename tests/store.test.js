@@ -1,0 +1,95 @@
+"use strict";
+/* Importing legacy backups, preserving historical data, round-trip integrity. */
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const Store = require("../lib/store.js");
+
+const FIX = path.join(__dirname, "fixtures");
+const read = (n) => fs.readFileSync(path.join(FIX, n), "utf8");
+
+/* Real backups are personal health data and never live in this repo.
+   To also test them: FLOWSHEET_BACKUPS=/path/to/folder npm test */
+function backupSets() {
+  const sets = [["synthetic", ["synthetic-backup-oldest.json", "synthetic-backup-a.json", "synthetic-backup-b.json"].map(read)]];
+  const dir = process.env.FLOWSHEET_BACKUPS;
+  if (dir) {
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith(".json")).sort();
+    sets.push(["real", files.map((f) => fs.readFileSync(path.join(dir, f), "utf8"))]);
+  }
+  return sets;
+}
+
+test("empty storage gives defaults", () => {
+  const S = Store.parseStored(null);
+  assert.deepEqual(S.days, {});
+  assert.equal(S.goals.calories, 2500);
+  assert.equal(S.demo, false);
+});
+
+test("corrupt storage throws (app shows the storage banner instead of wiping)", () => {
+  assert.throws(() => Store.parseStored("{not json"));
+});
+
+for (const [label, texts] of backupSets()) {
+  test(`${label}: each backup restores every day and field exactly`, () => {
+    for (const t of texts) {
+      const src = JSON.parse(t);
+      const S = Store.mergeImport(Store.blankState(), t);
+      assert.deepEqual(S.days, src.days);
+    }
+  });
+
+  test(`${label}: restoring backups in sequence keeps all history`, () => {
+    let S = Store.blankState();
+    const expected = {};
+    for (const t of texts) {
+      Object.assign(expected, JSON.parse(t).days);
+      S = Store.mergeImport(S, t);
+    }
+    assert.deepEqual(Object.keys(S.days).sort(), Object.keys(expected).sort());
+    assert.deepEqual(S.days, expected);
+  });
+
+  test(`${label}: save → reload round trip is lossless`, () => {
+    for (const t of texts) {
+      const S1 = Store.parseStored(t);           // a backup is the same shape as storage
+      const S2 = Store.parseStored(Store.serialize(S1));
+      assert.deepEqual(S2, S1);
+      const S3 = Store.parseStored(Store.backupText(S1));
+      assert.deepEqual(S3, S1);
+      assert.deepEqual(S1.days, JSON.parse(t).days);
+    }
+  });
+}
+
+test("restore: backup wins on the same date, other dates untouched", () => {
+  const S = Store.blankState();
+  S.days = { "2026-01-01": { weight: 200 }, "2026-01-02": { weight: 201 } };
+  Store.mergeImport(S, JSON.stringify({ days: { "2026-01-02": { weight: 199 } } }));
+  assert.deepEqual(S.days, { "2026-01-01": { weight: 200 }, "2026-01-02": { weight: 199 } });
+});
+
+test("restore: unknown goal keys ignored, known ones taken, demo cleared", () => {
+  const S = Store.blankState();
+  S.demo = true;
+  Store.mergeImport(S, JSON.stringify({ goals: { calories: 2100, bogus: 1 } }));
+  assert.equal(S.goals.calories, 2100);
+  assert.equal("bogus" in S.goals, false);
+  assert.equal(S.demo, false);
+});
+
+test("restore: invalid file throws and leaves data alone", () => {
+  const S = Store.blankState();
+  S.days = { "2026-01-01": { weight: 200 } };
+  assert.throws(() => Store.mergeImport(S, "not json"));
+  assert.deepEqual(S.days, { "2026-01-01": { weight: 200 } });
+});
+
+test("lastExport is preserved from storage", () => {
+  const S = Store.parseStored(read("synthetic-backup-a.json"));
+  assert.equal(S.lastExport, "2026-10-28");
+  const old = Store.parseStored(read("synthetic-backup-oldest.json"));
+  assert.equal("lastExport" in old, false);
+});

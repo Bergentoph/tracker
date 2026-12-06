@@ -1,0 +1,543 @@
+{
+  "goals": {
+    "calories": 2000,
+    "steps": 8000,
+    "burn": 1500,
+    "lossRate": 2,
+    "weekStart": 1,
+    "weightTarget": 240
+  },
+  "days": {
+    "2026-08-24": {
+      "weight": 266.5,
+      "calories": 2450,
+      "steps": 8968,
+      "workouts": [
+        {
+          "name": "Upper body",
+          "minutes": 48,
+          "kcal": 633
+        }
+      ]
+    },
+    "2026-08-25": {
+      "calories": 2000,
+      "steps": 11279
+    },
+    "2026-08-26": {
+      "weight": 265.3,
+      "calories": 2000,
+      "steps": 3450,
+      "workouts": [
+        {
+          "name": "Indoor cycle",
+          "minutes": 48,
+          "kcal": 559
+        }
+      ]
+    },
+    "2026-08-27": {
+      "weight": 264.7,
+      "calories": 2300,
+      "steps": 9604,
+      "workouts": [
+        {
+          "name": "Cycle",
+          "minutes": 16,
+          "kcal": 119
+        },
+        {
+          "name": "Cycle ",
+          "minutes": 12,
+          "kcal": 107
+        }
+      ]
+    },
+    "2026-08-28": {
+      "weight": 264.1,
+      "calories": 2600,
+      "steps": 3986,
+      "workouts": [
+        {
+          "name": "Legs",
+          "minutes": 48,
+          "kcal": 582
+        }
+      ]
+    },
+    "2026-08-29": {
+      "calories": 2600,
+      "steps": 11764,
+      "workouts": [
+        {
+          "name": "Walk",
+          "minutes": 40,
+          "kcal": 0
+        }
+      ]
+    },
+    "2026-08-30": {
+      "calories": 2000,
+      "steps": 12832
+    },
+    "2026-08-31": {
+      "weight": 264.1,
+      "calories": 3200,
+      "steps": 3513,
+      "workouts": [
+        {
+          "name": "Legs",
+          "minutes": 48,
+          "kcal": 595
+        }
+      ]
+    },
+    "2026-09-01": {
+      "weight": 264.0,
+      "calories": 2900,
+      "steps": 6122
+    },
+    "2026-09-02": {
+      "weight": 263.9,
+      "calories": 2000,
+      "steps": 4681,
+      "workouts": [
+        {
+          "name": "Upper body",
+          "minutes": 48,
+          "kcal": 448
+        }
+      ]
+    },
+    "2026-09-03": {
+      "weight": 263.4,
+      "calories": 2600,
+      "steps": 4429
+    },
+    "2026-09-04": {
+      "weight": 263.2,
+      "calories": 2900,
+      "steps": 15871,
+      "workouts": [
+        {
+          "name": "Indoor cycle",
+          "minutes": 48,
+          "kcal": 649
+        }
+      ]
+    },
+    "2026-09-05": {
+      "calories": 2300,
+      "steps": 11858
+    },
+    "2026-09-06": {
+      "calories": 3200,
+      "steps": 4096
+    },
+    "2026-09-07": {
+      "weight": 262.6,
+      "calories": 2900,
+      "steps": 11746,
+      "workouts": [
+        {
+          "name": "Indoor cycle",
+          "minutes": 48,
+          "kcal": 330
+        }
+      ]
+    },
+    "2026-09-08": {
+      "weight": 262.3,
+      "calories": 2900,
+      "steps": 13647
+    },
+    "2026-09-09": {
+      "calories": 2900,
+      "steps": 7646,
+      "workouts": [
+        {
+          "name": "Legs",
+          "minutes": 48,
+          "kcal": 538
+        }
+      ]
+    },
+    "2026-09-10": {
+      "calories": 2900,
+      "steps": 8424
+    },
+    "2026-09-11": {
+      "calories": 2450,
+      "steps": 5445,
+      "workouts": [
+        {
+          "name": "Upper body",
+          "minutes": 48,
+          "kcal": 424
+        }
+      ]
+    },
+    "2026-09-12": {
+      "calories": 2000,
+      "steps": 11104
+    },
+    "2026-09-13": {
+      "calories": 2600,
+      "steps": 14451
+    },
+    "2026-09-14": {
+      "calories": 2600,
+      "steps": 3699,
+      "workouts": [
+        {
+          "name": "Upper body",
+          "minutes": 48,
+          "kcal": 360
+        }
+      ]
+    },
+    "2026-09-15": {
+      "weight": 262.4,
+      "calories": 2900,
+      "steps": 14904
+    },
+    "2026-09-28": {
+      "weight": 261.9,
+      "calories": 2450,
+      "steps": 10511,
+      "workouts": [
+        {
+          "name": "Indoor cycle",
+          "minutes": 48,
+          "kcal": 515
+        }
+      ]
+    },
+    "2026-09-29": {
+      "weight": 262.2,
+      "calories": 2000,
+      "steps": 3771
+    },
+    "2026-09-30": {
+      "weight": 262.4,
+      "calories": 2900,
+      "steps": 15907,
+      "workouts": [
+        {
+          "name": "Legs",
+          "minutes": 48,
+          "kcal": 460
+        }
+      ]
+    },
+    "2026-10-01": {
+      "weight": 262.5,
+      "calories": 2450,
+      "steps": 12238
+    },
+    "2026-10-02": {
+      "weight": 262.6,
+      "calories": 2600,
+      "steps": 9974,
+      "workouts": [
+        {
+          "name": "Upper body",
+          "minutes": 48,
+          "kcal": 335
+        }
+      ]
+    },
+    "2026-10-03": {
+      "weight": 262.9,
+      "calories": 2000,
+      "steps": 10267
+    },
+    "2026-10-04": {
+      "weight": 263.2,
+      "calories": 3200,
+      "steps": 3494
+    },
+    "2026-10-05": {
+      "weight": 263.6,
+      "calories": 3200,
+      "steps": 13102,
+      "workouts": [
+        {
+          "name": "Upper body",
+          "minutes": 48,
+          "kcal": 595
+        }
+      ]
+    },
+    "2026-10-06": {
+      "weight": 264.1,
+      "calories": 3200,
+      "steps": 7162
+    },
+    "2026-10-07": {
+      "weight": 264.1,
+      "calories": 3200,
+      "steps": 13455,
+      "workouts": [
+        {
+          "name": "Indoor cycle",
+          "minutes": 48,
+          "kcal": 477
+        }
+      ]
+    },
+    "2026-10-08": {
+      "weight": 264.4,
+      "calories": 2000,
+      "steps": 8323
+    },
+    "2026-10-09": {
+      "weight": 264.4,
+      "calories": 2300,
+      "steps": 10588,
+      "workouts": [
+        {
+          "name": "Legs",
+          "minutes": 48,
+          "kcal": 330
+        }
+      ]
+    },
+    "2026-10-10": {
+      "weight": 264.6,
+      "calories": 2300,
+      "steps": 4619
+    },
+    "2026-10-11": {
+      "weight": 264.4,
+      "calories": 3200,
+      "steps": 8905
+    },
+    "2026-10-12": {
+      "weight": 263.9,
+      "calories": 2600,
+      "steps": 9859,
+      "workouts": [
+        {
+          "name": "Legs",
+          "minutes": 48,
+          "kcal": 505
+        }
+      ]
+    },
+    "2026-10-13": {
+      "weight": 263.6,
+      "calories": 2900,
+      "steps": 4743
+    },
+    "2026-10-14": {
+      "weight": 264.0,
+      "calories": 2600,
+      "steps": 7061,
+      "workouts": [
+        {
+          "name": "Upper body",
+          "minutes": 48,
+          "kcal": 512
+        }
+      ]
+    },
+    "2026-10-15": {
+      "weight": 264.2,
+      "calories": 2450,
+      "steps": 8733
+    },
+    "2026-10-16": {
+      "weight": 263.6,
+      "calories": 2300,
+      "steps": 5387,
+      "workouts": [
+        {
+          "name": "Indoor cycle",
+          "minutes": 48,
+          "kcal": 377
+        }
+      ]
+    },
+    "2026-10-17": {
+      "weight": 263.7,
+      "calories": 2300,
+      "steps": 2697
+    },
+    "2026-10-18": {
+      "weight": 264.0,
+      "calories": 2600,
+      "steps": 5487
+    },
+    "2026-10-19": {
+      "weight": 263.7,
+      "calories": 2450,
+      "steps": 4886,
+      "workouts": [
+        {
+          "name": "Indoor cycle",
+          "minutes": 48,
+          "kcal": 514
+        }
+      ]
+    },
+    "2026-10-20": {
+      "weight": 263.6,
+      "calories": 2900,
+      "steps": 11778
+    },
+    "2026-10-21": {
+      "weight": 264.0,
+      "calories": 2450,
+      "steps": 13813,
+      "workouts": [
+        {
+          "name": "Legs",
+          "minutes": 48,
+          "kcal": 563
+        }
+      ]
+    },
+    "2026-10-22": {
+      "weight": 264.3,
+      "calories": 2900,
+      "steps": 14620
+    },
+    "2026-10-23": {
+      "weight": 264.0,
+      "calories": 2000,
+      "steps": 15279,
+      "workouts": [
+        {
+          "name": "Upper body",
+          "minutes": 48,
+          "kcal": 648
+        }
+      ]
+    },
+    "2026-10-24": {
+      "weight": 263.9,
+      "calories": 2900,
+      "steps": 9036
+    },
+    "2026-10-25": {
+      "weight": 263.4,
+      "calories": 2600,
+      "steps": 12892
+    },
+    "2026-10-26": {
+      "weight": 262.8,
+      "calories": 2600,
+      "steps": 3603,
+      "workouts": [
+        {
+          "name": "Upper body",
+          "minutes": 48,
+          "kcal": 406
+        }
+      ]
+    },
+    "2026-10-27": {
+      "weight": 262.4,
+      "calories": 2600,
+      "steps": 8071
+    },
+    "2026-10-28": {
+      "weight": 261.9,
+      "calories": 2900,
+      "steps": 2503,
+      "workouts": [
+        {
+          "name": "Indoor cycle",
+          "minutes": 48,
+          "kcal": 590
+        }
+      ]
+    },
+    "2026-10-29": {
+      "weight": 261.8,
+      "calories": 2300,
+      "steps": 8457
+    },
+    "2026-10-30": {
+      "weight": 261.3,
+      "calories": 2900,
+      "steps": 5907,
+      "workouts": [
+        {
+          "name": "Legs",
+          "minutes": 48,
+          "kcal": 614
+        }
+      ]
+    },
+    "2026-10-31": {
+      "weight": 260.8,
+      "calories": 2600,
+      "steps": 6632
+    },
+    "2026-11-01": {
+      "weight": 260.8,
+      "calories": 2450,
+      "steps": 10268
+    },
+    "2026-11-02": {
+      "weight": 260.2,
+      "calories": 2000,
+      "steps": 10496,
+      "workouts": [
+        {
+          "name": "Legs",
+          "minutes": 48,
+          "kcal": 538
+        }
+      ]
+    },
+    "2026-11-03": {
+      "weight": 260.1,
+      "calories": 2600,
+      "steps": 3907
+    },
+    "2026-11-04": {
+      "weight": 259.5,
+      "calories": 2300,
+      "steps": 8113,
+      "workouts": [
+        {
+          "name": "Upper body",
+          "minutes": 48,
+          "kcal": 435
+        }
+      ]
+    },
+    "2026-11-05": {
+      "weight": 259.9,
+      "calories": 2600,
+      "steps": 5145
+    },
+    "2026-11-06": {
+      "weight": 259.3,
+      "calories": 2900,
+      "steps": 11154,
+      "workouts": [
+        {
+          "name": "Indoor cycle",
+          "minutes": 48,
+          "kcal": 485
+        }
+      ]
+    },
+    "2026-11-07": {
+      "weight": 259.4,
+      "calories": 2300,
+      "steps": 2943
+    },
+    "2026-11-08": {
+      "weight": 259.2,
+      "calories": 2900,
+      "steps": 13033
+    }
+  },
+  "demo": false,
+  "lastExport": "2026-10-28"
+}
