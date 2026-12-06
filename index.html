@@ -223,6 +223,7 @@ function loadState(){
       var p = JSON.parse(raw);
       if(p && p.days) S.days = p.days;
       if(p && p.goals) for(k in p.goals) S.goals[k]=p.goals[k];
+      if(p && p.lastExport) S.lastExport = p.lastExport;
       S.demo = !!(p && p.demo);
     }
   }catch(e){ storageOK = false; }
@@ -237,6 +238,51 @@ function toast(t){
   el.textContent=t; el.className="toast show";
   clearTimeout(toastTimer);
   toastTimer=setTimeout(function(){ el.className="toast"; },1500);
+}
+
+/* ---- ask the browser to protect this data from routine cleanup ----
+   Safari wants this re-requested on each launch, so it also runs when the
+   app comes back to the foreground. Harmless where unsupported. */
+var persistState="checking";
+function persistLabel(){
+  if(persistState==="granted") return "Storage marked persistent \u2014 the browser has agreed not to clear it during routine cleanup.";
+  if(persistState==="denied") return "The browser declined the persistence request. Opening from the home-screen icon still protects the data; keep exporting.";
+  if(persistState==="unsupported") return "This browser doesn\u2019t offer the persistence API. Opening from the home-screen icon still protects the data.";
+  return "Checking storage persistence\u2026";
+}
+function paintPersist(){
+  var el=document.getElementById("persist-label");
+  if(el) el.textContent=persistLabel();
+}
+function requestPersist(){
+  try{
+    if(!navigator.storage || !navigator.storage.persist){ persistState="unsupported"; paintPersist(); return; }
+    navigator.storage.persisted().then(function(already){
+      if(already){ persistState="granted"; paintPersist(); return null; }
+      return navigator.storage.persist().then(function(granted){
+        persistState = granted ? "granted" : "denied"; paintPersist();
+      });
+    })["catch"](function(){ persistState="unsupported"; paintPersist(); });
+  }catch(e){ persistState="unsupported"; paintPersist(); }
+}
+document.addEventListener("visibilitychange",function(){
+  if(!document.hidden && persistState!=="granted") requestPersist();
+});
+function daysSinceExport(){
+  if(!S.lastExport) return null;
+  return Math.floor((fromKey(TODAY)-fromKey(S.lastExport))/86400000);
+}
+function exportLineText(){
+  var d=daysSinceExport();
+  return d===null ? "No export taken yet."
+    : d===0 ? "Last export: today."
+    : "Last export: "+S.lastExport+" ("+d+" day"+(d===1?"":"s")+" ago).";
+}
+function markExported(){
+  S.lastExport=TODAY; saveState("Backed up");
+  var el=document.getElementById("export-line");
+  if(el) el.textContent=exportLineText();
+  renderBanners();
 }
 
 /* ================= charts ================= */
@@ -674,13 +720,18 @@ function viewData(){
     '<input type="file" id="file-in" accept="application/json,.json" style="display:none">';
   var expArea = exportBuf ? '<div style="margin-top:14px"><div class="ch" style="padding:0 0 6px;border:0">'+
       '<div class="eyebrow">'+esc(exportBuf.name)+'</div><div>'+
+      '<button class="x" data-act="share" style="font-size:11px;font-family:var(--mono);letter-spacing:.1em">SHARE</button>'+
       '<button class="x" data-act="dl" style="font-size:11px;font-family:var(--mono);letter-spacing:.1em">SAVE FILE</button>'+
       '<button class="x" data-act="copy" style="font-size:11px;font-family:var(--mono);letter-spacing:.1em">COPY</button>'+
       '<button class="x" data-act="exp-close" style="font-size:11px;font-family:var(--mono);letter-spacing:.1em">CLOSE</button>'+
-      '</div></div><textarea id="exp-text" rows="7" readonly>'+esc(exportBuf.body)+'</textarea></div>' : '';
+      '</div></div><textarea id="exp-text" rows="7" readonly>'+esc(exportBuf.body)+'</textarea>'+
+      '<div class="fine" style="margin-top:6px">On a phone, Share is the one that works \u2014 send it to Files, '+
+      'Mail, or your cloud drive.</div></div>' : '';
   out+=card("Your log",null, buttons+expArea+
-    '<p class="fine">Entries live in this browser\u2019s storage on this device. An export is the only copy that '+
-    'travels \u2014 take one every so often, and before you move to a new phone.</p>');
+    '<p class="fine" id="persist-label">'+persistLabel()+'</p>'+
+    '<p class="fine"><strong id="export-line">'+exportLineText()+'</strong> Entries live in this browser\u2019s storage '+
+    'on this device \u2014 an export is the only copy that travels. Take one before a new phone, and before you ever '+
+    'change the app\u2019s web address.</p>');
 
   var rows=a.slice().reverse().slice(0,30).map(function(k){
     return '<tr><td>'+k+'</td><td>'+fmt(GET.weight(S.days[k]),1)+'</td><td>'+fmt(GET.calories(S.days[k]))+
@@ -707,6 +758,10 @@ function renderBanners(){
   if(!storageOK) h+='<div class="banner red">This browser is blocking local storage, so nothing will be saved. '+
     'Try opening the file from a normal (non-private) window.</div>';
   if(S.demo) h+='<div class="banner amber">Sample data loaded \u2014 erase it on the Data tab before you log for real.</div>';
+  var dse=daysSinceExport();
+  if(allKeys().length>=30 && (dse===null || dse>60))
+    h+='<div class="banner amber">'+(dse===null? "No backup taken yet" : "Last backup was "+dse+" days ago")+
+       ' \u2014 grab one on the Data tab.</div>';
   document.getElementById("banners").innerHTML=h;
 }
 function render(){
@@ -820,17 +875,34 @@ document.addEventListener("click",function(ev){
     exportBuf={name:"checkin-backup-"+TODAY+".json",body:JSON.stringify(S,null,2),type:"application/json"}; render();
   }
   else if(act==="exp-close"){ exportBuf=null; render(); }
+  else if(act==="share"){
+    var blob=new Blob([exportBuf.body],{type:exportBuf.type}), file=null;
+    try{ file=new File([blob],exportBuf.name,{type:exportBuf.type}); }catch(e){}
+    if(navigator.share && file && navigator.canShare && navigator.canShare({files:[file]})){
+      navigator.share({files:[file],title:exportBuf.name}).then(markExported)["catch"](function(){});
+    } else if(navigator.share){
+      navigator.share({title:exportBuf.name,text:exportBuf.body}).then(markExported)["catch"](function(){});
+    } else { toast("Use Save file or Copy"); }
+  }
   else if(act==="dl"){
     try{
       var a2=document.createElement("a");
       a2.href=URL.createObjectURL(new Blob([exportBuf.body],{type:exportBuf.type}));
       a2.download=exportBuf.name; document.body.appendChild(a2); a2.click(); document.body.removeChild(a2);
-    }catch(e){ toast("Copy it instead"); }
+      markExported();
+    }catch(e){ toast("Try Share instead"); }
   }
   else if(act==="copy"){
     var ta=document.getElementById("exp-text");
     ta.select(); ta.setSelectionRange(0,999999);
-    try{ document.execCommand("copy"); toast("Copied"); }catch(e){ toast("Select and copy"); }
+    var done=function(){ markExported(); toast("Copied"); };
+    var legacy=function(){
+      try{ if(document.execCommand("copy")) done(); else toast("Select and copy"); }
+      catch(e){ toast("Select and copy"); }
+    };
+    if(navigator.clipboard && navigator.clipboard.writeText)
+      navigator.clipboard.writeText(exportBuf.body).then(done)["catch"](legacy);
+    else legacy();
   }
   else if(act==="imp"){ document.getElementById("file-in").click(); }
   else if(act==="erase"){
@@ -858,6 +930,7 @@ function loadSample(){
 loadState();
 loadEntry();
 render();
+requestPersist();
 </script>
 </body>
 </html>
