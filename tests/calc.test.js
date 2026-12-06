@@ -269,3 +269,112 @@ test("weightTrend never bridges a gap longer than maxGap", () => {
   assert.equal(C.weightTrend(d, "2026-11-28", 28), null);
   assert.ok(C.weightTrend(d, "2026-11-28", 28, null, 10));
 });
+
+/* ================= Phase 2 ================= */
+test("default plan: Joe's dates, then 3-week deficit / 1-week maintenance cycles from Jan 29", () => {
+  const P = C.defaultPlan(), t = (k) => C.plannedDay(P, k).type;
+  assert.equal(t("2026-12-03"), null);            // before the plan
+  assert.equal(t("2026-12-04"), "deficit");
+  assert.equal(t("2026-12-23"), "deficit");
+  assert.equal(t("2026-12-24"), "maintenance");
+  assert.equal(t("2027-01-03"), "maintenance");
+  assert.equal(t("2027-01-04"), "deficit");
+  assert.equal(t("2027-01-21"), "deficit");
+  assert.equal(t("2027-01-22"), "maintenance");
+  assert.equal(t("2027-01-28"), "maintenance");
+  assert.equal(t("2027-01-29"), "deficit");        // cycle day 0
+  assert.equal(t("2027-02-18"), "deficit");        // day 20
+  assert.equal(t("2027-02-19"), "maintenance");    // day 21
+  assert.equal(t("2027-02-25"), "maintenance");    // day 27
+  assert.equal(t("2027-02-26"), "deficit");        // day 28 → next cycle
+  assert.equal(t("2027-04-17"), "maintenance");    // race week block beats the cycle
+  assert.equal(t("2027-04-24"), "maintenance");
+  assert.equal(C.plannedDay(P, "2027-04-24").label, "Race week");
+});
+
+test("cycle patterns: 3:2, 2:1, continuous; cycle crosses DST cleanly", () => {
+  const mk = (pattern, d, m) => ({ blocks: [], overrides: {}, cycle: { pattern, deficitWeeks: d, maintWeeks: m, anchor: "2027-03-01" } });
+  const count = (P, n) => { const c = { deficit: 0, maintenance: 0 };
+    for (let i = 0; i < n; i++) c[C.plannedDay(P, C.toKey(C.addDays(C.fromKey("2027-03-01"), i))).type]++; return c; };
+  assert.deepEqual(count(mk("3:2", 3, 2), 35), { deficit: 21, maintenance: 14 });
+  assert.deepEqual(count(mk("2:1", 2, 1), 42), { deficit: 28, maintenance: 14 });
+  assert.deepEqual(count(mk("continuous", 3, 1), 60), { deficit: 60, maintenance: 0 });
+  assert.equal(C.plannedDay(mk("3:1", 3, 1), "2027-03-22").type, "maintenance"); // spans DST start 3/14
+});
+
+test("overrides beat blocks; later blocks beat earlier ones; untracked/custom carry through", () => {
+  const P = C.defaultPlan();
+  P.overrides["2026-12-25"] = { type: "untracked", label: "Christmas" };
+  P.overrides["2026-12-10"] = { type: "custom", kcal: 2500, label: "Birthday" };
+  P.blocks.push({ start: "2026-12-08", end: "2026-12-09", type: "maintenance" });
+  assert.equal(C.plannedDay(P, "2026-12-25").type, "untracked");
+  assert.equal(C.plannedDay(P, "2026-12-25").source, "override");
+  assert.equal(C.plannedDay(P, "2026-12-10").kcal, 2500);
+  assert.equal(C.plannedDay(P, "2026-12-08").type, "maintenance");
+});
+
+test("dayTarget: deficit uses calorie goal, maintenance uses working maintenance (rounded), untracked none", () => {
+  const g = { calories: 2100 };
+  assert.equal(C.dayTarget({ type: "deficit" }, g, 2800), 2100);
+  assert.equal(C.dayTarget({ type: "maintenance" }, g, 2734), 2730);
+  assert.equal(C.dayTarget({ type: "custom", kcal: 2500 }, g, 2800), 2500);
+  assert.equal(C.dayTarget({ type: "untracked" }, g, 2800), null);
+  assert.equal(C.dayTarget({ type: null }, g, 2800), 2100);
+});
+
+test("nextChange finds the next phase switch", () => {
+  const n = C.nextChange(C.defaultPlan(), "2026-12-06");
+  assert.deepEqual([n.key, n.type, n.inDays], ["2026-12-24", "maintenance", 18]);
+});
+
+test("paceTargets: constant target reproduces the v1 pace exactly", () => {
+  const days = { "2026-11-30": { calories: 2000 }, "2026-12-02": { calories: 2700 }, "2026-12-03": { calories: 2400 } };
+  for (const today of ["2026-11-30", "2026-12-03", "2026-12-06"]) {
+    const a = C.pace(days, 1, today, "calories", 2500), b = C.paceTargets(days, 1, today, () => 2500);
+    near(b.evenSplit, a.evenSplit); near(b.todayOnly, a.todayOnly);
+    assert.equal(b.missed, a.missed); assert.equal(b.remaining, a.remaining);
+    assert.equal(b.wtdAvg, a.wtdAvg);
+  }
+});
+
+test("paceTargets: maintenance days aren't failures; carry-over uses each day's own target", () => {
+  // Mon–Wed deficit 2000, Thu–Sun maintenance 2800. Ate exactly target Mon, Tue; 2300 on Wed (300 over).
+  const tf = (k) => (k < "2026-12-03" ? 2000 : 2800);
+  const days = { "2026-11-30": { calories: 2000 }, "2026-12-01": { calories: 2000 }, "2026-12-02": { calories: 2300 } };
+  const p = C.paceTargets(days, 1, "2026-12-03", tf);
+  near(p.todayTarget, 2800); near(p.carry, -300);
+  near(p.evenSplit, 2800 - 75);       // 300 spread over 4 days left
+  near(p.todayOnly, 2500);
+  near(p.weekTargetAvg, (3 * 2000 + 4 * 2800) / 7);
+});
+
+test("paceTargets: untracked days have no target and drop out of the math", () => {
+  const tf = (k) => (k === "2026-12-01" ? null : 2000);
+  const days = { "2026-11-30": { calories: 2100 }, "2026-12-01": { calories: 4000 } };
+  const p = C.paceTargets(days, 1, "2026-12-02", tf);
+  near(p.carry, -100);                 // the 4000-kcal untracked day is ignored
+  assert.equal(p.loggedBefore, 1);
+  assert.equal(C.paceTargets(days, 1, "2026-12-01", tf).evenSplit, null);
+});
+
+const typeFrom = (P) => (k) => C.plannedDay(P, k);
+test("project: continuous 700-kcal deficit with no adaptation loses 1.4 lb/wk", () => {
+  const r = C.project({ today: "2026-12-06", startWeight: 265, goal: 235, maint0: 2800, deficitKcal: 2100,
+    kcalPerLb: 3500, adjust: false, typeFor: () => ({ type: "deficit" }), horizonDays: 70 });
+  near(r.series[69].w, 265 - 1.4 * 10, 1e-9);
+});
+
+test("project: adaptation slows loss; maintenance weeks hold weight; goal and BMI-30 dates found", () => {
+  const base = { today: "2026-12-06", startWeight: 265, goal: 235, maint0: 2800, deficitKcal: 2100, kcalPerLb: 3500,
+    heightIn: 74.5, typeFor: () => ({ type: "deficit" }) };
+  const noAdapt = C.project({ ...base, adjust: false }), adapt = C.project({ ...base, adjust: true, dropPerLb: 10 });
+  assert.ok(adapt.goalDate > noAdapt.goalDate);
+  assert.ok(noAdapt.bmi30Date < noAdapt.goalDate);
+  const maintOnly = C.project({ ...base, adjust: true, dropPerLb: 10, typeFor: () => ({ type: "maintenance" }), horizonDays: 30 });
+  near(maintOnly.series[29].w, 265);
+  const plan = C.project({ ...base, adjust: true, dropPerLb: 10, typeFor: typeFrom(C.defaultPlan()) });
+  assert.ok(plan.goalDate > adapt.goalDate);     // maintenance weeks push the date out
+  // weight never drops on a maintenance day
+  const ser = plan.series; for (let i = 1; i < ser.length; i++)
+    if (C.plannedDay(C.defaultPlan(), ser[i].key).type === "maintenance") near(ser[i].w, ser[i - 1].w, 1e-9);
+});

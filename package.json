@@ -1,10 +1,10 @@
 {
   "name": "daily-flowsheet",
-  "version": "2.0.0-p1",
+  "version": "2.0.0-p2",
   "private": true,
   "description": "Daily Flowsheet personal health tracker. Static site: no build step, no runtime dependencies.",
   "scripts": {
     "test": "TZ=America/Chicago node --test tests/*.test.js",
-    "test:ui": "python3 tests/ui_equivalence.py && python3 tests/ui_smoke.py"
+    "test:ui": "python3 tests/ui_smoke.py"
   }
 }

@@ -118,6 +118,25 @@
          opacity:0;pointer-events:none;transition:opacity .18s}
   .toast.show{opacity:1}
   @media(prefers-reduced-motion:reduce){.toast{transition:none}}
+  /* diet phases */
+  .ph{display:inline-block;font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;padding:4px 8px;margin-bottom:12px}
+  .t-deficit{background:var(--goodbg);color:var(--good)}
+  .t-maintenance{background:#fef3c7;color:#92400e}
+  .t-custom{background:#e0e7ff;color:#3730a3}
+  .t-untracked{background:#f1f5f9;color:var(--slate)}
+  .t-none{background:#fff;color:var(--mute)}
+  .cal{display:grid;grid-template-columns:repeat(7,1fr);gap:1px;background:var(--line);border:1px solid var(--line)}
+  .cal .h{background:#fff;font-family:var(--mono);font-size:9.5px;text-transform:uppercase;letter-spacing:.1em;color:var(--mute);text-align:center;padding:6px 0}
+  .cal button{border:none;padding:6px 2px 5px;min-height:50px;font-family:var(--mono);cursor:pointer;text-align:center;position:relative}
+  .cal button .dn{font-size:12px;display:block}
+  .cal button .dk{font-size:9.5px;display:block;margin-top:3px;opacity:.85}
+  .cal button.out{opacity:.35}
+  .cal button.today{box-shadow:inset 0 0 0 2px var(--ink)}
+  .cal button.sel{box-shadow:inset 0 0 0 3px #3730a3}
+  .cal button .ov{position:absolute;top:3px;right:4px;width:5px;height:5px;border-radius:50%;background:currentColor}
+  .legend{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+  .legend span{font-family:var(--mono);font-size:10px;padding:3px 7px;letter-spacing:.06em}
+  .inline-inp{border:1px solid var(--line);padding:10px;font-size:16px;min-height:44px;font-family:var(--mono);background:#fff;width:100%}
 </style>
 </head>
 <body>
@@ -145,8 +164,8 @@
 </footer></div>
 <div class="toast" id="toast"></div>
 
-<script src="lib/calc.js?v=2.0.0-p1"></script>
-<script src="lib/store.js?v=2.0.0-p1"></script>
-<script src="app.js?v=2.0.0-p1"></script>
+<script src="lib/calc.js?v=2.0.0-p2"></script>
+<script src="lib/store.js?v=2.0.0-p2"></script>
+<script src="app.js?v=2.0.0-p2"></script>
 </body>
 </html>

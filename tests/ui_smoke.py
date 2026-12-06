@@ -11,7 +11,8 @@ a blank workout kcal is stored as blank. Saves full-page screenshots.
 import json, os, sys, glob, tempfile
 from playwright.sync_api import sync_playwright
 sys.path.insert(0, os.path.dirname(__file__))
-from ui_equivalence import serve, merged, ROOT, TABS, FIXED_NOW
+from ui_equivalence import serve, merged, ROOT, FIXED_NOW
+TABS = ["checkin", "dash", "plan", "weight", "intake", "steps", "workouts", "data"]
 
 SHOTS = os.environ.get("SHOTS", os.path.join(tempfile.gettempdir(), "flowsheet-shots"))
 
@@ -47,6 +48,17 @@ def run(browser, url, name, state):
     page.fill("#g-heightIn", "74.5"); page.dispatch_event("#g-heightIn", "change")
     page.fill("#g-maintenanceOverride", ""); page.dispatch_event("#g-maintenanceOverride", "change")
     page.fill("#g-tdeeMinCoverage", "75"); page.dispatch_event("#g-tdeeMinCoverage", "change")
+    # plan tab: change Christmas to untracked, add a vacation block, change the cycle
+    page.click('#tabs button[data-v="plan"]')
+    check("Deficit day" in page.text_content("#app"), "plan tab shows today as a deficit day", fails)
+    page.click('button[data-act="cal-day"][data-v="2026-12-25"]')
+    page.select_option("#ov-type", "untracked"); page.fill("#ov-label", "Christmas")
+    page.click('button[data-act="ov-save"]')
+    page.fill("#blk-start", "2027-03-06"); page.fill("#blk-end", "2027-03-13")
+    page.select_option("#blk-type", "custom"); page.fill("#blk-kcal", "2500"); page.fill("#blk-label", "Vacation")
+    page.click('button[data-act="blk-add"]')
+    page.select_option("#cyc-pattern", "3:2"); page.click('button[data-act="cyc-save"]')
+    page.screenshot(path=os.path.join(SHOTS, f"{name}-p2-plan-edited.png"), full_page=True)
     # save a day with a workout that has no kcal
     page.click('#tabs button[data-v="checkin"]')
     page.fill("#in-weight", "263.8"); page.fill("#in-cal", "2050")
@@ -60,6 +72,11 @@ def run(browser, url, name, state):
     check(S["days"]["2026-12-06"]["workouts"] == [{"name": "Walk", "minutes": 30, "kcal": None}], "blank workout kcal stored as blank", fails)
     check(any(e.get("label") == "test period" and e.get("excludeFromTdee") for e in S.get("events", [])), "left-out period saved and survives reload", fails)
     check(S["goals"]["tdeeMinCoverage"] == 0.75, "percent setting stored as a fraction", fails)
+    P = S.get("plan", {})
+    check(P.get("overrides", {}).get("2026-12-25", {}).get("type") == "untracked", "day change saved (Christmas untracked)", fails)
+    check(any(b.get("label") == "Vacation" and b.get("kcal") == 2500 for b in P.get("blocks", [])), "custom block saved", fails)
+    check(P.get("cycle", {}).get("maintWeeks") == 2, "cycle pattern saved", fails)
+    check(P.get("blocks", [{}])[0].get("start") == "2026-12-04", "seeded plan starts Dec 4", fails)
     if state: check(S["goals"]["calories"] == state["goals"].get("calories", 2500), "existing goals untouched", fails)
     page.click('#tabs button[data-v="dash"]')
     page.screenshot(path=os.path.join(SHOTS, f"{name}-p1-dash-after.png"), full_page=True)

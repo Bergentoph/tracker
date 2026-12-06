@@ -134,6 +134,34 @@ test("restore merges exclusion periods without duplicates and takes v2 goals", (
 });
 
 test("unknown future top-level keys are kept, not dropped", () => {
-  const S = Store.parseStored(JSON.stringify({ schemaVersion: 3, days: {}, plan: { a: 1 } }));
-  assert.deepEqual(S.plan, { a: 1 });
+  const S = Store.parseStored(JSON.stringify({ schemaVersion: 3, days: {}, measures: [{ a: 1 }] }));
+  assert.deepEqual(S.measures, [{ a: 1 }]);
+});
+
+/* ================= Phase 2 plan ================= */
+test("upgrading v1 data seeds the starting diet plan; a saved plan is kept as-is", () => {
+  const S = Store.parseStored(read("synthetic-backup-a.json"));
+  assert.equal(S.plan.blocks[0].start, "2026-12-04");
+  assert.equal(S.plan.cycle.anchor, "2027-01-29");
+  assert.equal(S.goals.eventDate, "2027-04-24");
+  S.plan.overrides["2026-12-25"] = { type: "untracked" };
+  S.plan.blocks.splice(4, 1);
+  const S2 = Store.parseStored(Store.serialize(S));
+  assert.deepEqual(S2.plan, S.plan);
+});
+
+test("each blank state gets its own plan copy (no shared object)", () => {
+  const a = Store.blankState(), b = Store.blankState();
+  a.plan.overrides.x = 1;
+  assert.equal(b.plan.overrides.x, undefined);
+});
+
+test("restoring a backup with a plan replaces the plan; without one keeps it", () => {
+  const S = Store.blankState();
+  S.plan.overrides["2026-12-25"] = { type: "untracked" };
+  Store.mergeImport(S, read("synthetic-backup-b.json"));        // v1 backup, no plan
+  assert.deepEqual(S.plan.overrides, { "2026-12-25": { type: "untracked" } });
+  const other = Store.blankState(); other.plan.cycle.pattern = "2:1";
+  Store.mergeImport(S, Store.serialize(other));
+  assert.equal(S.plan.cycle.pattern, "2:1");
 });

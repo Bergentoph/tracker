@@ -138,7 +138,8 @@ function chart(cfg){
       for(i=0;i<n;i++){ if(d[i]===null||d[i]===undefined) continue;
         path += ((last!==null && (gap===null || i-last<=gap))?"L":"M")+X(i).toFixed(1)+" "+Y(d[i]).toFixed(1)+" "; last=i; }
       if(path) out+='<path d="'+path.trim()+'" fill="none" stroke="'+ser.color+'" stroke-width="'+
-                    (ser.width||2)+'" stroke-linejoin="round" stroke-linecap="round"/>';
+                    (ser.width||2)+'" stroke-linejoin="round" stroke-linecap="round"'+
+                    (ser.dash?' stroke-dasharray="'+ser.dash+'"':'')+'/>';
     }
   }
   if(cfg.ref!==null && cfg.ref!==undefined && isFinite(cfg.ref))
@@ -191,7 +192,23 @@ function kcalPerLb(){ return num(S.goals.kcalPerLb)||KCAL_PER_LB; }
 function tdeeRules(){ var g=S.goals;
   return { minDays:g.tdeeMinDays, minCalCoverage:g.tdeeMinCoverage, minWeighInRate:g.tdeeMinWeighInRate,
            maxGapDays:g.tdeeMaxGap, kcalPerLb:g.kcalPerLb }; }
-function tdeeResults(){ return Calc.tdeeAll(S.days,S.events,TODAY,tdeeRules()); }
+var CACHE={};   /* cleared on every render */
+function tdeeResults(){ return CACHE.tdee || (CACHE.tdee=Calc.tdeeAll(S.days,S.events,TODAY,tdeeRules())); }
+function wm(){ return CACHE.wm || (CACHE.wm=Calc.workingMaintenance(S.goals,tdeeResults())); }
+function planDay(k){ return Calc.plannedDay(S.plan,k); }
+function targetFor(k){ return Calc.dayTarget(planDay(k),S.goals,wm().kcal); }
+function calPace(){ return CACHE.cp || (CACHE.cp=Calc.paceTargets(S.days,S.goals.weekStart,TODAY,targetFor)); }
+var TYPE_LABEL={ deficit:"Deficit", maintenance:"Maintenance", custom:"Custom", untracked:"Untracked", none:"No plan" };
+function typeKey(t){ return t||"none"; }
+function longDate(k){ return fromKey(k).toLocaleDateString(undefined,{weekday:"short",month:"short",day:"numeric"}); }
+function phaseChip(k){
+  var pd=planDay(k), t=targetFor(k);
+  return '<span class="ph t-'+typeKey(pd.type)+'">'+TYPE_LABEL[typeKey(pd.type)]+' day'+
+    (t!==null? ' \u00b7 '+fmt(t)+' kcal':'')+(pd.label? ' \u00b7 '+esc(pd.label):'')+'</span>';
+}
+function targetSeries(n){
+  return keysBack(fromKey(TODAY),n).map(function(k){ var t=targetFor(k); return t===null?null:t; });
+}
 function ledger(){ return Calc.ledger(S.days,S.goals.weekStart,TODAY); }
 function kcalPerStep(){ return Calc.kcalPerStep(S.days,TODAY); }
 
@@ -216,8 +233,8 @@ function seg(name,items,current){
 }
 function strip(p,field,goal,dir,fmtv){
   return '<div class="strip">'+p.weekKeys.map(function(k){
-    var d=fromKey(k), v=GET[field](S.days[k]), cls="n", txt="\u2014";
-    if(v!==null){ cls=(dir==="under"? v<=goal : v>=goal)?"u":"o"; txt=fmtv(v); }
+    var d=fromKey(k), v=GET[field](S.days[k]), cls="n", txt="\u2014", gl=(typeof goal==="function")? goal(k) : goal;
+    if(v!==null){ cls= gl===null ? "n" : ((dir==="under"? v<=gl : v>=gl)?"u":"o"); txt=fmtv(v); }
     else if(k>TODAY){ cls=""; txt="\u00b7"; }
     return '<div class="'+cls+(k===TODAY?" today":"")+'"><div class="d">'+DOW[d.getDay()]+
            '</div><div class="v">'+txt+'</div></div>';
@@ -226,7 +243,7 @@ function strip(p,field,goal,dir,fmtv){
 function compare(field,goal,dir,dp){
   var wNow=trailingWeight(fromKey(TODAY)), a=allKeys(), sp=spanDays();
   var head = field==="weight" ? ["Window","Avg then","Change","lb / wk"]
-                              : ["Window","Average","Days logged","vs goal"];
+                              : ["Window","Average","Days logged",(typeof goal==="function"?"vs plan":"vs goal")];
   var rows=WINDOWS.map(function(w){
     var keys = w[1]===null ? (a.length? keysBack(fromKey(TODAY),sp):[]) : keysBack(fromKey(TODAY),w[1]);
     if(field==="weight"){
@@ -242,7 +259,12 @@ function compare(field,goal,dir,dp){
     }
     var ag=agg(keys,field);
     var val = field==="burn" ? (keys.length? ag.sum/keys.length : null) : ag.avg;
-    var vs=(val!==null&&goal)? val-goal : null;
+    var vs;
+    if(typeof goal==="function"){
+      var dsum=0, dn=0;
+      keys.forEach(function(k){ var v2=GET[field](S.days[k]), t2=goal(k); if(v2!==null&&t2!==null){ dsum+=v2-t2; dn++; } });
+      vs = dn? dsum/dn : null;
+    } else vs=(val!==null&&goal)? val-goal : null;
     var ok = vs===null? null : (dir==="under"? vs<=0 : vs>=0);
     return '<tr><td>'+w[0]+'</td><td>'+(val!==null?fmt(val,dp||0):"\u2014")+'</td>'+
            '<td style="color:var(--mute)">'+ag.count+"/"+(w[1]===null?sp:w[1])+'</td>'+
@@ -254,23 +276,32 @@ function compare(field,goal,dir,dp){
 
 /* ================= tabs ================= */
 function viewCheckin(){
-  var cg=num(S.goals.calories)||0, sg=num(S.goals.steps)||0;
-  var cp=pace("calories",cg), sp=pace("steps",sg);
+  var sg=num(S.goals.steps)||0;
+  var cp=calPace(), sp=pace("steps",sg), tt=cp.todayTarget, nc=Calc.nextChange(S.plan,TODAY);
   var rec=S.days[entryDate]||{};
   var names=[], seen={};
   allKeys().forEach(function(k){ (S.days[k].workouts||[]).forEach(function(w){
     if(w.name && !seen[w.name]){ seen[w.name]=1; names.push(w.name); } }); });
 
-  var top = big(fmt(Math.max(0,Math.round(cp.evenSplit))),"kcal today", cp.evenSplit>=cg?"good":"bad")+
-    '<p>Eat this much each of the '+cp.remaining+' day'+(cp.remaining===1?"":"s")+
-    ' left and the week averages '+fmt(cg)+'.'+
-    (cp.remaining>1? ' Or '+fmt(Math.max(0,Math.round(cp.todayOnly)))+' today if the rest land on goal.':'')+'</p>'+
+  var carryTxt = cp.loggedBefore===0 ? "" :
+    Math.abs(cp.carry)<25 ? " You\u2019re right on plan so far this week." :
+    " You\u2019re "+fmt(Math.abs(Math.round(cp.carry)))+" kcal "+(cp.carry>0?"under":"over")+" plan across "+
+      cp.loggedBefore+" logged day"+(cp.loggedBefore===1?"":"s")+" this week.";
+  var top = phaseChip(TODAY)+
+    (tt===null
+      ? big("\u2014","kcal today")+'<p>Untracked day \u2014 no calorie target, and it\u2019s left out of this week\u2019s math. '+
+        'Logging what you can still helps the maintenance estimate.</p>'
+      : big(fmt(Math.max(0,Math.round(cp.evenSplit))),"kcal today", cp.evenSplit>=tt?"good":"bad")+
+        '<p>Today\u2019s planned target is '+fmt(tt)+'.'+carryTxt+(cp.remaining===1? ' Eat this today and the week lands on plan.' :
+        ' Eat this on each of the '+cp.remaining+' planned days left and the week lands on plan.')+
+        (cp.remaining>1 && cp.loggedBefore? ' Or '+fmt(Math.max(0,Math.round(cp.todayOnly)))+' today if the rest land on their targets.':'')+'</p>')+
+    (nc? '<div class="sub">'+TYPE_LABEL[typeKey(nc.type)]+' starts '+esc(longDate(nc.key))+' (in '+nc.inDays+' day'+(nc.inDays===1?"":"s")+').</div>':'')+
     '<div style="margin-top:16px">'+big(fmt(Math.max(0,Math.round(sp.evenSplit))),"steps today",
       sp.evenSplit<=sg?"good":"bad")+
     '<div class="sub">Week to date '+fmt(sp.wtdAvg)+' / day.</div></div>'+
     '<div class="grid g2" style="margin-top:16px">'+
       '<div><div class="eyebrow" style="margin-bottom:4px">Calories this week</div>'+
-        strip(cp,"calories",cg,"under",function(v){return fmt(v);})+'</div>'+
+        strip(cp,"calories",targetFor,"under",function(v){return fmt(v);})+'</div>'+
       '<div><div class="eyebrow" style="margin-bottom:4px">Steps this week</div>'+
         strip(sp,"steps",sg,"over",function(v){return fmt(v/1000,1)+"k";})+'</div>'+
     '</div>'+
@@ -309,8 +340,8 @@ function woList(){
 }
 
 function viewDash(){
-  var cg=num(S.goals.calories)||0, sg=num(S.goals.steps)||0, bg=num(S.goals.burn)||0;
-  var cp=pace("calories",cg), sp=pace("steps",sg);
+  var sg=num(S.goals.steps)||0, bg=num(S.goals.burn)||0;
+  var cp=calPace(), sp=pace("steps",sg), nc=Calc.nextChange(S.plan,TODAY), tt=cp.todayTarget;
   var wNow=trailingWeight(fromKey(TODAY)), wPrev=trailingWeight(addDays(fromKey(TODAY),-7));
   var wk=cp.weekKeys, burnTotal=wk.reduce(function(t,k){ return t+(dayBurn(S.days[k])||0); },0);
   var sess=wk.reduce(function(t,k){ return t+((S.days[k]&&S.days[k].workouts)?S.days[k].workouts.length:0); },0);
@@ -318,9 +349,12 @@ function viewDash(){
   out+=card("Weight \u00b7 7-day avg",null, big(fmt(wNow,1),"lb")+'<div class="sub '+
         ((wNow!==null&&wPrev!==null)?(wNow-wPrev<0?"good":"bad"):"")+'">'+
         ((wNow!==null&&wPrev!==null)? signed(wNow-wPrev,1)+" lb vs last week":"no prior week")+'</div>');
+  out+=card("Diet phase \u00b7 today",null, phaseChip(TODAY).replace('margin-bottom:12px','')+
+        big(tt===null?"\u2014":fmt(tt),"kcal target")+
+        '<div class="sub">'+(nc? TYPE_LABEL[typeKey(nc.type)]+' from '+esc(longDate(nc.key)):'no change planned')+'</div>');
   out+=card("Intake \u00b7 week to date",null, big(fmt(cp.wtdAvg),"kcal/day",
-        cp.wtdAvg===null?"":(cp.wtdAvg<=cg?"good":"bad"))+
-        '<div class="sub">goal '+fmt(cg)+' \u00b7 '+cp.wtdCount+' day'+(cp.wtdCount===1?"":"s")+'</div>');
+        cp.wtdAvg===null?"":(cp.wtdAvg<=cp.wtdTargetAvg?"good":"bad"))+
+        '<div class="sub">planned '+fmt(cp.wtdTargetAvg)+' \u00b7 '+cp.wtdCount+' day'+(cp.wtdCount===1?"":"s")+'</div>');
   out+=card("Steps \u00b7 week to date",null, big(fmt(sp.wtdAvg),"/day",
         sp.wtdAvg===null?"":(sp.wtdAvg>=sg?"good":"bad"))+'<div class="sub">goal '+fmt(sg)+'</div>');
   out+=card("Workouts \u00b7 this week",null, big(fmt(burnTotal),"kcal", burnTotal>=bg?"good":"")+
@@ -329,7 +363,7 @@ function viewDash(){
 
   out+=maintenanceCard();
 
-  var res=tdeeResults(), wm=Calc.workingMaintenance(S.goals,res), pw=wm.window;
+  var pw=wm().window;
   if(pw && pw.quality==="good" && pw.lbPerWeek!==null){
     var target=num(S.goals.lossRate)||0, rate=-pw.lbPerWeek, diff=rate-target, kc=diff*kcalPerLb(), kps=kcalPerStep();
     var txt;
@@ -355,7 +389,8 @@ function viewDash(){
         {name:"daily",data:s.weight,color:"#cbd5e1",width:1},
         {name:"7-day",data:s.wAvg,color:"#0f172a",width:2.4}]})+
     '<div class="eyebrow" style="margin-top:14px">Intake \u00b7 kcal</div>'+
-      chart({id:"d2",labels:s.labels,h:150,ref:num(S.goals.calories),series:[
+      chart({id:"d2",labels:s.labels,h:150,series:[
+        {name:"target",data:targetSeries(s.labels.length),color:"#94a3b8",width:1.2,gap:null},
         {name:"7-day",data:s.cAvg,color:"#0f766e",width:2.4}]})+
     '<div class="eyebrow" style="margin-top:14px">Steps</div>'+
       chart({id:"d3",labels:s.labels,h:150,ref:num(S.goals.steps),series:[
@@ -397,7 +432,7 @@ function maintenanceCard(){
       big(wm.kcal!==null? fmt(Math.round(wm.kcal/10)*10):"\u2014","kcal/day")+'<div class="sub">'+src+'</div></div>'+
     '<div><div class="eyebrow">To lose '+fmt(loss,1)+' lb/wk</div>'+
       big(wm.kcal!==null? fmt(Math.round((wm.kcal-loss*k/7)/10)*10):"\u2014","kcal/day")+
-      '<div class="sub">your calorie goal is set to '+fmt(num(S.goals.calories))+'</div></div></div>';
+      '<div class="sub">your deficit-day target is '+fmt(num(S.goals.calories))+'</div></div></div>';
   var rows=res.map(function(r){
     var q=QUALITY[r.quality], ok=r.quality!=="insufficient";
     return '<tr><td>'+r.n+'d</td>'+
@@ -494,19 +529,207 @@ function viewWeight(){
     '<p class="fine">Both columns are 7-day averages, so a heavy-salt Saturday doesn\u2019t masquerade as progress.</p>');
   return out;
 }
+/* ---------- Phase 2: diet-phase plan & projection ---------- */
+var CAL_MONTH = TODAY.slice(0,7), SEL_DAY = null;
+var PATTERN_LABEL = { "3:1":"3 weeks deficit, 1 week maintenance", "3:2":"3 weeks deficit, 2 weeks maintenance",
+                      "2:1":"2 weeks deficit, 1 week maintenance", "continuous":"Continuous deficit", "custom":"Custom" };
+function shortK(t){ return t===null? "" : (t>=1000? fmt(t/1000,1)+"k" : fmt(t)); }
+function typeOptions(sel,withFollow){
+  return (withFollow? '<option value=""'+(!sel?" selected":"")+'>Follow the schedule</option>':'')+
+    ["deficit","maintenance","custom","untracked"].map(function(t){
+      return '<option value="'+t+'"'+(sel===t?" selected":"")+'>'+TYPE_LABEL[t]+'</option>'; }).join("");
+}
+function legend(){
+  return '<div class="legend">'+["deficit","maintenance","custom","untracked"].map(function(t){
+    return '<span class="t-'+t+'">'+TYPE_LABEL[t]+'</span>'; }).join("")+'<span class="t-none" style="border:1px solid var(--line)">No plan</span></div>';
+}
+function calendar(){
+  var m=fromKey(CAL_MONTH+"-01"), ws=+S.goals.weekStart, first=startOfWeek(m,ws), i, out='<div class="cal">';
+  for(i=0;i<7;i++) out+='<div class="h">'+DOW[(ws+i)%7]+'</div>';
+  for(i=0;i<42;i++){
+    var d=addDays(first,i), k=toKey(d);
+    if(i%7===0 && i>0 && k.slice(0,7)>CAL_MONTH) break;
+    var pd=planDay(k), t=targetFor(k), cls="t-"+typeKey(pd.type);
+    if(k.slice(0,7)!==CAL_MONTH) cls+=" out";
+    if(k===TODAY) cls+=" today";
+    if(k===SEL_DAY) cls+=" sel";
+    out+='<button class="'+cls+'" data-act="cal-day" data-v="'+k+'">'+
+      (pd.source==="override"?'<span class="ov"></span>':'')+
+      '<span class="dn">'+d.getDate()+'</span><span class="dk">'+(pd.type==="untracked"?"\u2014":shortK(t))+'</span></button>';
+  }
+  return out+'</div>';
+}
+function dayEditor(){
+  if(!SEL_DAY) return '<p class="fine">Tap a day to change it \u2014 holidays, birthdays, travel.</p>';
+  var pd=planDay(SEL_DAY), t=targetFor(SEL_DAY), ov=(S.plan.overrides||{})[SEL_DAY], c=GET.calories(S.days[SEL_DAY]);
+  var src = pd.source==="override"? "changed for this day" : pd.source==="block"? "from a schedule block" :
+            pd.source==="cycle"? "from the repeating cycle" : "nothing planned";
+  return '<div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line2)">'+
+    '<div class="eyebrow">'+esc(longDate(SEL_DAY))+'</div>'+
+    '<div class="sub" style="margin-bottom:10px">'+TYPE_LABEL[typeKey(pd.type)]+(t!==null?' \u00b7 '+fmt(t)+' kcal':'')+' \u00b7 '+src+
+      (c!==null? ' \u00b7 logged '+fmt(c)+' kcal':'')+'</div>'+
+    '<div class="grid g3">'+
+      '<label class="f"><div class="eyebrow">Day type</div><div class="inp"><select id="ov-type">'+typeOptions(ov&&ov.type,true)+'</select></div></label>'+
+      '<label class="f"><div class="eyebrow">Custom target</div><div class="inp"><input id="ov-kcal" type="number" inputmode="numeric" value="'+
+        esc(ov&&ov.kcal!==undefined&&ov.kcal!==null?ov.kcal:"")+'" placeholder="custom only"><span class="u2">kcal</span></div></label>'+
+      '<label class="f"><div class="eyebrow">Note</div><div class="inp"><input id="ov-label" type="text" value="'+esc(ov&&ov.label||"")+
+        '" placeholder="optional" style="font-family:var(--sans);font-size:16px"></div></label>'+
+    '</div><button class="btn" data-act="ov-save">Save day</button> <button class="btn ghost" data-act="ov-close">Close</button></div>';
+}
+function scheduleCard(){
+  var P=S.plan, c=P.cycle||{};
+  var rows=(P.blocks||[]).map(function(b,i){ return {b:b,i:i}; }).sort(function(x,y){ return x.b.start<y.b.start?-1:1; })
+    .map(function(o){ var b=o.b;
+      return '<tr><td>'+esc(b.start)+' \u2192 '+esc(b.end||b.start)+'</td><td><span class="ph t-'+typeKey(b.type)+'" style="margin:0">'+
+        TYPE_LABEL[typeKey(b.type)]+(b.type==="custom"&&b.kcal?' '+fmt(b.kcal):'')+'</span></td>'+
+        '<td style="white-space:normal;text-align:left">'+esc(b.label||"")+'</td>'+
+        '<td><button class="x" data-act="blk-del" data-v="'+o.i+'">\u00d7</button></td></tr>'; }).join("");
+  var pat=c.pattern||"3:1";
+  return card("Schedule",null,
+    '<div class="eyebrow" style="margin-bottom:6px">Blocks</div>'+
+    (rows? '<div class="scroll"><table><thead><tr>'+["Dates","Type","Note",""].map(function(h){return '<th>'+h+'</th>';}).join("")+
+      '</tr></thead><tbody>'+rows+'</tbody></table></div>' : '<p class="fine" style="margin-top:0">No blocks.</p>')+
+    '<div class="grid g2" style="margin-top:12px">'+
+      '<label class="f"><div class="eyebrow">From</div><div class="inp"><input id="blk-start" type="date"></div></label>'+
+      '<label class="f"><div class="eyebrow">To</div><div class="inp"><input id="blk-end" type="date"></div></label>'+
+      '<label class="f"><div class="eyebrow">Type</div><div class="inp"><select id="blk-type">'+typeOptions("maintenance",false)+'</select></div></label>'+
+      '<label class="f"><div class="eyebrow">Custom target</div><div class="inp"><input id="blk-kcal" type="number" inputmode="numeric" placeholder="custom only"><span class="u2">kcal</span></div></label>'+
+    '</div>'+
+    '<label class="f"><div class="eyebrow">Note</div><div class="inp"><input id="blk-label" type="text" placeholder="e.g. Vacation" style="font-family:var(--sans);font-size:16px"></div></label>'+
+    '<button class="btn ghost" data-act="blk-add">Add block</button>'+
+    '<div class="eyebrow" style="margin:22px 0 6px">Repeating cycle</div>'+
+    '<div class="grid g2">'+
+      '<label class="f"><div class="eyebrow">Pattern</div><div class="inp"><select id="cyc-pattern">'+
+        Object.keys(PATTERN_LABEL).map(function(k){ return '<option value="'+k+'"'+(pat===k?" selected":"")+'>'+PATTERN_LABEL[k]+'</option>'; }).join("")+
+      '</select></div></label>'+
+      '<label class="f"><div class="eyebrow">Starts</div><div class="inp"><input id="cyc-anchor" type="date" value="'+esc(c.anchor||"")+'"></div></label>'+
+      '<label class="f"><div class="eyebrow">Deficit weeks (custom)</div><div class="inp"><input id="cyc-d" type="number" min="0" inputmode="numeric" value="'+esc(c.deficitWeeks)+'"><span class="u2">wk</span></div></label>'+
+      '<label class="f"><div class="eyebrow">Maintenance weeks (custom)</div><div class="inp"><input id="cyc-m" type="number" min="0" inputmode="numeric" value="'+esc(c.maintWeeks)+'"><span class="u2">wk</span></div></label>'+
+    '</div><button class="btn ghost" data-act="cyc-save">Save cycle</button>'+
+    '<p class="fine">Order of precedence: a single-day change, then a block (the most recently added wins if blocks overlap), '+
+    'then the repeating cycle from its start date. Before the plan begins, days use the deficit-day target.</p>');
+}
+function trendWeight(){ return trailingWeight(fromKey(TODAY)); }
+function runProjection(over){
+  var g=S.goals, o={ today:TODAY, startWeight:trendWeight(), goal:num(g.weightTarget), maint0:wm().kcal,
+    deficitKcal:num(g.calories), kcalPerLb:kcalPerLb(), adjust:g.projAdjust!==false, dropPerLb:num(g.projDropPerLb)||0,
+    heightIn:num(g.heightIn), typeFor:planDay, horizonDays:730,
+    minDays: g.eventDate&&g.eventDate>TODAY? Calc.daysBetween(TODAY,g.eventDate) : 0 }, k;
+  for(k in (over||{})) o[k]=over[k];
+  return Calc.project(o);
+}
+function patternFrom(pattern){
+  var pr=Calc.PATTERNS[pattern];
+  var P={ blocks:[], overrides:{}, cycle:{ pattern:pattern, deficitWeeks:pr[0], maintWeeks:pr[1], anchor:TODAY } };
+  return function(k){ return Calc.plannedDay(P,k); };
+}
+function projectionCard(){
+  var g=S.goals, w0=trendWeight(), W=wm(), goal=num(g.weightTarget), ev=g.eventDate, h=num(g.heightIn);
+  if(w0===null || W.kcal===null || num(g.calories)===null)
+    return card("Weight projection \u00b7 illustrative",null,'<p class="fine">Needs a recent 7-day average weight, a maintenance estimate and a deficit-day target.</p>');
+  var base=runProjection();
+  function when(k){ return k? esc(fromKey(k).toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"})) : "beyond 2 years"; }
+  var evW = ev&&ev>TODAY? base.weightOn(ev) : null;
+  var wk12 = base.series[83]? (base.series[83].w-w0)/12 : null;
+  var tiles='<div class="grid g2">'+
+    '<div><div class="eyebrow">Goal '+fmt(goal,1)+' lb \u00b7 estimate</div>'+big(base.goalDate?when(base.goalDate):"\u2014","")+
+      '<div class="sub">'+(base.goalDate? Math.round(Calc.daysBetween(TODAY,base.goalDate)/7)+' weeks from now':'not reached within 2 years on this plan')+'</div></div>'+
+    '<div><div class="eyebrow">BMI below 30 \u00b7 estimate</div>'+big(base.bmi30Date?when(base.bmi30Date):(w0<Calc.weightAtBmi(30,h)?"now":"\u2014"),"")+
+      '<div class="sub">at '+fmt(Calc.weightAtBmi(30,h),1)+' lb</div></div>'+
+    (evW!==null? '<div><div class="eyebrow">'+esc(g.eventName||"Event")+' \u00b7 estimate</div>'+big(fmt(evW,1),"lb")+
+      '<div class="sub">'+when(ev)+' \u00b7 BMI '+fmt(Calc.bmi(evW,h),1)+'</div></div>':'')+
+    '<div><div class="eyebrow">Next 12 weeks \u00b7 estimate</div>'+big(wk12===null?"\u2014":signed(wk12,2),"lb/wk avg")+
+      '<div class="sub">starting from '+fmt(w0,1)+' lb (7-day average)</div></div></div>';
+  /* chart: last 60 days of 7-day average, then the projection */
+  var hist=keysBack(fromKey(TODAY),60), endIdx=base.series.length;
+  if(base.goalDate){ endIdx=Math.min(endIdx, Calc.daysBetween(TODAY,base.goalDate)+21); }
+  var labels=[], hs=[], ps=[];
+  hist.forEach(function(k){ var d=fromKey(k); labels.push((d.getMonth()+1)+"/"+d.getDate());
+    var a=agg(keysBack(d,7),"weight"); hs.push(a.count>=2? +a.avg.toFixed(2):null); ps.push(k===TODAY? w0:null); });
+  base.series.slice(0,endIdx).forEach(function(p){ var d=fromKey(p.key); labels.push((d.getMonth()+1)+"/"+(d.getDate())+(d.getMonth()===0&&d.getDate()<8?"/"+String(d.getFullYear()).slice(2):""));
+    hs.push(null); ps.push(+p.w.toFixed(2)); });
+  var ch=chart({id:"p1",labels:labels,h:200,dp:1,ref:goal,refs:[{v:Calc.weightAtBmi(30,h),label:"BMI 30",color:"#b45309",include:true}],
+    series:[{name:"7-day avg",data:hs,color:"#0f172a",width:2.4},{name:"projected",data:ps,color:"#3730a3",width:2,dash:"5 4",gap:null}]});
+  /* milestones */
+  var ms=[], d0=fromKey(TODAY), i;
+  for(i=1;i<=8;i++){ var mk=toKey(new Date(d0.getFullYear(), d0.getMonth()+i, 1)); ms.push([mk, fromKey(mk).toLocaleDateString(undefined,{month:"short",day:"numeric",year:"2-digit"})]); }
+  if(ev && ev>TODAY) ms.push([ev, esc(g.eventName||"Event")]);
+  ms.sort(function(a,b){ return a[0]<b[0]?-1:1; });
+  var full=runProjection({ goal:null, horizonDays: Calc.daysBetween(TODAY, ms[ms.length-1][0]) });
+  var mrows=ms.map(function(m){ var w=full.weightOn(m[0]); return '<tr><td>'+m[1]+'</td><td>'+fmt(w,1)+'</td><td>'+fmt(Calc.bmi(w,h),1)+
+    '</td><td>'+(w!==null? signed(w-w0,1):"\u2014")+'</td></tr>'; }).join("");
+  /* schedule what-ifs (pattern applied from today, no special blocks) */
+  var srows=[["Your plan",null]].concat(["continuous","3:1","3:2","2:1"].map(function(p){ return [PATTERN_LABEL[p],p]; })).map(function(r){
+    var pr= r[1]? runProjection({ typeFor:patternFrom(r[1]) }) : base, ew= ev&&ev>TODAY? pr.weightOn(ev):null;
+    return '<tr><td style="white-space:normal;text-align:left">'+r[0]+'</td><td>'+(pr.goalDate?when(pr.goalDate):"\u2014")+'</td><td>'+
+      (pr.bmi30Date?when(pr.bmi30Date):"\u2014")+'</td><td>'+fmt(ew,1)+'</td></tr>'; }).join("");
+  var dk=num(g.calories), crows=[-200,-100,0,100,200].map(function(dd){
+    var pr=runProjection({ deficitKcal: dk+dd }), ew= ev&&ev>TODAY? pr.weightOn(ev):null;
+    return '<tr><td>'+fmt(dk+dd)+(dd===0?' (yours)':'')+'</td><td>'+(pr.goalDate?when(pr.goalDate):"\u2014")+'</td><td>'+fmt(ew,1)+'</td></tr>'; }).join("");
+  var th=function(a){ return '<thead><tr>'+a.map(function(x){return '<th>'+x+'</th>';}).join("")+'</tr></thead>'; };
+  var srcTxt = W.source==="manual"? "your manual override" : W.source==="estimated"? "the "+W.window.n+"-day estimate" : "your initial setting (no reliable estimate yet)";
+  return card("Weight projection \u00b7 illustrative",null, tiles+'<div style="margin-top:16px">'+ch+'</div>'+
+    '<div class="fine">Solid: 7-day average (recorded). Dashed: projection (estimate). Dashed black: goal.</div>'+
+    '<div class="eyebrow" style="margin:18px 0 6px">Milestones</div>'+
+    '<div class="scroll"><table>'+th(["Date","Projected","BMI","Change"])+'<tbody>'+mrows+'</tbody></table></div>'+
+    '<div class="eyebrow" style="margin:18px 0 6px">Different schedules</div>'+
+    '<div class="scroll"><table>'+th(["Schedule","Goal","BMI < 30",(ev?"Race day":"")])+'<tbody>'+srows+'</tbody></table></div>'+
+    '<div class="fine">Alternatives start today with no holiday or race-week blocks.</div>'+
+    '<div class="eyebrow" style="margin:18px 0 6px">Different deficit-day targets</div>'+
+    '<div class="scroll"><table>'+th(["Deficit kcal","Goal",(ev?"Race day":"")])+'<tbody>'+crows+'</tbody></table></div>'+
+    '<div class="grid g2" style="margin-top:16px">'+
+      gf("projDropPerLb","Maintenance drop per lb lost","kcal/lb","1")+
+      '<label class="fine" style="display:flex;gap:8px;align-items:center"><input id="g-projAdjust" type="checkbox"'+(g.projAdjust!==false?" checked":"")+
+        ' style="width:20px;height:20px"> Lower maintenance as weight comes off</label>'+
+    '</div>'+
+    '<p class="fine"><strong>This is an illustration, not a prediction.</strong> It starts from your 7-day average ('+fmt(w0,1)+' lb) and '+
+    'maintenance of '+fmt(Math.round(W.kcal/10)*10)+' kcal/day from '+srcTxt+'. It assumes deficit days are eaten exactly at '+fmt(dk)+
+    ' kcal, maintenance and untracked days exactly at maintenance, '+fmt(kcalPerLb())+' kcal per pound, and'+
+    (g.projAdjust!==false? ' maintenance falling '+fmt(num(g.projDropPerLb)||0)+' kcal/day for each pound lost \u2014 an illustrative '+
+      'assumption, not a measured response for you.' : ' no change in maintenance as weight comes off.')+
+    ' Water-weight swings, logging error and changes in activity are not modeled.</p>');
+}
+function viewPlan(){
+  var nc=Calc.nextChange(S.plan,TODAY), W=wm();
+  var mDate=fromKey(CAL_MONTH+"-01");
+  var out=card("Today",null, phaseChip(TODAY)+
+    '<div class="grid g2"><div><div class="eyebrow">Deficit-day target</div>'+big(fmt(num(S.goals.calories)),"kcal")+
+      '<div class="sub">change it on the Data tab</div></div>'+
+    '<div><div class="eyebrow">Maintenance-day target</div>'+big(W.kcal===null?"\u2014":fmt(Math.round(W.kcal/10)*10),"kcal")+
+      '<div class="sub">'+(W.source==="manual"?"manual override":W.source==="estimated"?W.window.n+"-day estimate":"initial setting")+
+      ' \u00b7 follows the Dashboard estimate</div></div></div>'+
+    (nc? '<div class="sub" style="margin-top:12px">Next: '+TYPE_LABEL[typeKey(nc.type)]+' from '+esc(longDate(nc.key))+' (in '+nc.inDays+' days).</div>':''));
+  out+=card("Calendar",
+    '<div class="seg"><button data-act="cal-mon" data-v="-1">\u2039</button><button class="on" data-act="cal-mon" data-v="0">'+
+      esc(mDate.toLocaleDateString(undefined,{month:"short",year:"numeric"}))+'</button><button data-act="cal-mon" data-v="1">\u203a</button></div>',
+    calendar()+legend()+dayEditor());
+  out+=projectionCard();
+  out+=scheduleCard();
+  return out;
+}
 function viewIntake(){
-  var g=num(S.goals.calories)||0, p=pace("calories",g), s=seriesFor(RANGE);
+  var p=calPace(), s=seriesFor(RANGE), left=0;
+  p.weekKeys.slice(p.idx).forEach(function(k){ if(p.targets[k]!==null) left+=p.targets[k]; });
+  left+=p.carry;
   var out=card("This week",null,
+    phaseChip(TODAY)+
     '<div class="grid g3">'+
       '<div><div class="eyebrow">Week to date</div>'+big(fmt(p.wtdAvg),"kcal/day",
-        p.wtdAvg===null?"":(p.wtdAvg<=g?"good":"bad"))+'</div>'+
-      '<div><div class="eyebrow">Need per remaining day</div>'+big(fmt(Math.max(0,Math.round(p.evenSplit))),"kcal")+'</div>'+
-      '<div><div class="eyebrow">Budget left</div>'+big(fmt(Math.round(p.evenSplit*p.remaining)),"kcal")+'</div></div>'+
-    '<div style="margin-top:14px">'+strip(p,"calories",g,"under",function(v){return fmt(v);})+'</div>');
-  out+=card("Daily intake",seg("range",RANGES,RANGE), s? chart({id:"i1",labels:s.labels,h:200,ref:g,zero:true,series:[
+        p.wtdAvg===null?"":(p.wtdAvg<=p.wtdTargetAvg?"good":"bad"))+
+        '<div class="sub">planned '+fmt(p.wtdTargetAvg)+'</div></div>'+
+      '<div><div class="eyebrow">Today, to stay on plan</div>'+big(p.evenSplit===null?"\u2014":fmt(Math.max(0,Math.round(p.evenSplit))),"kcal")+'</div>'+
+      '<div><div class="eyebrow">Budget left this week</div>'+big(fmt(Math.round(left)),"kcal")+
+        '<div class="sub">'+p.remaining+' planned day'+(p.remaining===1?"":"s")+' incl. today</div></div></div>'+
+    '<div style="margin-top:14px">'+strip(p,"calories",targetFor,"under",function(v){return fmt(v);})+'</div>'+
+    '<p class="fine">Each day is judged against its own planned target, so maintenance days aren\u2019t counted as misses. '+
+    'Untracked days are left out.</p>');
+  out+=card("Daily intake",seg("range",RANGES,RANGE), s? chart({id:"i1",labels:s.labels,h:200,zero:true,series:[
       {name:"daily",data:s.cal,color:"#99f6e4",type:"bar"},
-      {name:"7-day",data:s.cAvg,color:"#0f766e",width:2.4}]}) : '<div class="fine">Nothing logged yet.</div>');
-  out+=card("Averages",null,compare("calories",g,"under",0));
+      {name:"target",data:targetSeries(s.labels.length),color:"#64748b",width:1.2,gap:null},
+      {name:"7-day",data:s.cAvg,color:"#0f766e",width:2.4}]})+
+      '<div class="fine">Grey line: the planned target for each day.</div>' : '<div class="fine">Nothing logged yet.</div>');
+  out+=card("Averages",null,compare("calories",targetFor,"under",0)+
+    '<p class="fine">\u201cvs plan\u201d averages each logged day against that day\u2019s own target.</p>');
   return out;
 }
 function viewSteps(){
@@ -558,7 +781,7 @@ function viewData(){
   var a=allKeys();
   var out=card("Goals",null,
     '<div class="grid g2">'+
-    gf("calories","Daily calories","kcal","1")+gf("steps","Daily steps","steps","1")+
+    gf("calories","Deficit-day calories","kcal","1")+gf("steps","Daily steps","steps","1")+
     gf("burn","Weekly workout burn","kcal","1")+gf("lossRate","Target loss rate","lb/wk","0.25")+
     gf("weightTarget","Goal weight","lb","0.5")+
     '<label class="f"><div class="eyebrow">Week starts</div><div class="inp">'+
@@ -660,7 +883,7 @@ function gf(key,label,unit,step){
 }
 
 /* ================= render ================= */
-var TABS=[["checkin","Check in"],["dash","Dashboard"],["weight","Weight"],["intake","Intake"],
+var TABS=[["checkin","Check in"],["dash","Dashboard"],["plan","Plan"],["weight","Weight"],["intake","Intake"],
           ["steps","Steps"],["workouts","Workouts"],["data","Data"]];
 function renderBanners(){
   var h="";
@@ -673,7 +896,9 @@ function renderBanners(){
        ' \u2014 grab one on the Data tab.</div>';
   document.getElementById("banners").innerHTML=h;
 }
-function render(){
+function render(keepScroll){
+  CACHE={};
+  var y=window.scrollY||0;
   var d=fromKey(TODAY);
   document.getElementById("today-label").textContent =
     d.toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"});
@@ -682,19 +907,19 @@ function render(){
   document.getElementById("since-label").textContent = a.length? "since "+a[0] : "no entries yet";
   document.getElementById("tabs").innerHTML = TABS.map(function(t){
     return '<button data-act="tab" data-v="'+t[0]+'" class="'+(TAB===t[0]?"on":"")+'">'+t[1]+'</button>'; }).join("");
-  var v = TAB==="checkin"?viewCheckin(): TAB==="dash"?viewDash(): TAB==="weight"?viewWeight():
+  var v = TAB==="checkin"?viewCheckin(): TAB==="dash"?viewDash(): TAB==="plan"?viewPlan(): TAB==="weight"?viewWeight():
           TAB==="intake"?viewIntake(): TAB==="steps"?viewSteps(): TAB==="workouts"?viewWorkouts(): viewData();
   document.getElementById("app").innerHTML=v;
   renderBanners();
   wireCharts();
   wireInputs();
-  window.scrollTo(0,0);
+  window.scrollTo(0, keepScroll? y : 0);
 }
 function wireInputs(){
   var de=document.getElementById("entry-date");
   if(de) de.addEventListener("change",function(){ entryDate=this.value||TODAY; loadEntry(); render(); });
   ["calories","steps","burn","lossRate","weightTarget","heightIn","startWeight","maintenanceKcal","maintenanceOverride",
-   "kcalPerLb","tdeeMinDays","tdeeMinCoverage","tdeeMinWeighInRate","tdeeMaxGap"].forEach(function(k){
+   "kcalPerLb","tdeeMinDays","tdeeMinCoverage","tdeeMinWeighInRate","tdeeMaxGap","projDropPerLb"].forEach(function(k){
     var el=document.getElementById("g-"+k);
     if(el) el.addEventListener("change",function(){
       var v=num(this.value);
@@ -702,10 +927,13 @@ function wireInputs(){
       if(v!==null && v<0) v=null;
       S.goals[k] = (k==="weightTarget"||k==="maintenanceOverride") ? (v===null?"":v) : (v===null?DEFAULTS[k]:v);
       saveState("Saved");
+      if(TAB==="plan") render(true);
     });
   });
   var ws=document.getElementById("g-weekStart");
   if(ws) ws.addEventListener("change",function(){ S.goals.weekStart=+this.value; saveState("Goal saved"); render(); });
+  var pa=document.getElementById("g-projAdjust");
+  if(pa) pa.addEventListener("change",function(){ S.goals.projAdjust=this.checked; saveState("Saved"); render(true); });
   var pw=document.getElementById("g-tdeePreferredWindow");
   if(pw) pw.addEventListener("change",function(){ S.goals.tdeePreferredWindow=+this.value; saveState("Saved"); });
   var sd=document.getElementById("g-startDate");
@@ -771,6 +999,42 @@ document.addEventListener("click",function(ev){
     var has=false, kk; for(kk in rec){ has=true; break; }
     if(has) S.days[entryDate]=rec; else delete S.days[entryDate];
     saveState(); loadEntry(); render();
+  }
+  else if(act==="cal-mon"){
+    if(+v===0){ CAL_MONTH=TODAY.slice(0,7); }
+    else { var cm=fromKey(CAL_MONTH+"-01"); CAL_MONTH=toKey(new Date(cm.getFullYear(),cm.getMonth()+(+v),1)).slice(0,7); }
+    SEL_DAY=null; render(true);
+  }
+  else if(act==="cal-day"){ SEL_DAY=(SEL_DAY===v?null:v); render(true); }
+  else if(act==="ov-close"){ SEL_DAY=null; render(true); }
+  else if(act==="ov-save"){
+    var ot=document.getElementById("ov-type").value, ok2=num(document.getElementById("ov-kcal").value),
+        ol=document.getElementById("ov-label").value.trim();
+    if(!S.plan.overrides) S.plan.overrides={};
+    if(!ot) delete S.plan.overrides[SEL_DAY];
+    else {
+      if(ot==="custom" && ok2===null){ toast("Enter a custom target"); return; }
+      S.plan.overrides[SEL_DAY]={ type:ot, kcal: ot==="custom"? ok2 : null, label:ol };
+    }
+    saveState("Day saved"); render(true);
+  }
+  else if(act==="blk-add"){
+    var bs=document.getElementById("blk-start").value, be=document.getElementById("blk-end").value||bs,
+        bt=document.getElementById("blk-type").value, bk=num(document.getElementById("blk-kcal").value);
+    if(!bs){ toast("Pick a start date"); return; }
+    if(be<bs){ var sw=bs; bs=be; be=sw; }
+    if(bt==="custom" && bk===null){ toast("Enter a custom target"); return; }
+    S.plan.blocks.push({ start:bs, end:be, type:bt, kcal: bt==="custom"? bk : null,
+                         label:document.getElementById("blk-label").value.trim() });
+    saveState("Block added"); render(true);
+  }
+  else if(act==="blk-del"){ S.plan.blocks.splice(+v,1); saveState("Removed"); render(true); }
+  else if(act==="cyc-save"){
+    var cpat=document.getElementById("cyc-pattern").value, pr=Calc.PATTERNS[cpat];
+    var cd= pr? pr[0] : num(document.getElementById("cyc-d").value), cmw= pr? pr[1] : num(document.getElementById("cyc-m").value);
+    if(cd===null||cmw===null||cd<0||cmw<0||cd+cmw===0){ toast("Check the week counts"); return; }
+    S.plan.cycle={ pattern:cpat, deficitWeeks:cd, maintWeeks:cmw, anchor:document.getElementById("cyc-anchor").value||TODAY };
+    saveState("Cycle saved"); render(true);
   }
   else if(act==="ev-add"){
     var es=document.getElementById("ev-start").value, ee=document.getElementById("ev-end").value||es;
