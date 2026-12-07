@@ -1,6 +1,6 @@
 {
   "name": "daily-flowsheet",
-  "version": "2.0.0-p3",
+  "version": "2.0.0-p4",
   "private": true,
   "description": "Daily Flowsheet personal health tracker. Static site: no build step, no runtime dependencies.",
   "scripts": {

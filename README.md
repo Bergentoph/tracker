@@ -11,8 +11,9 @@ through user-initiated export.
 |---|---|
 | `index.html` | Markup and styles |
 | `app.js` | Screens, rendering, buttons |
-| `lib/calc.js` | Pure calculations (averages, pacing, TDEE, weekly ledger) |
+| `lib/calc.js` | Pure calculations (trends, maintenance estimate, diet plan, projection, exercise) |
 | `lib/store.js` | Reading, restoring and saving data |
+| `lib/report.js` | Weekly summaries, AI Markdown review, CSV/JSON exports |
 | `tests/` | Automated tests (not deployed) |
 
 ## Deploy (Cloudflare Pages, direct upload)

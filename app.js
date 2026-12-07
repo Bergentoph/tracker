@@ -83,6 +83,8 @@ function exportLineText(){
     : d===0 ? "Last export: today."
     : "Last export: "+S.lastExport+" ("+d+" day"+(d===1?"":"s")+" ago).";
 }
+/* Only a full backup resets the "last backup" reminder. */
+function exportDone(){ if(exportBuf && exportBuf.full) markExported(); else toast("Done"); }
 function markExported(){
   S.lastExport=TODAY; saveState("Backed up");
   var el=document.getElementById("export-line");
@@ -315,6 +317,8 @@ function viewCheckin(){
       '<input id="in-cal" type="number" inputmode="numeric" value="'+esc(rec.calories===undefined?"":rec.calories)+'"><span class="u2">kcal</span></div></label>'+
     '<label class="f"><div class="eyebrow">Steps</div><div class="inp">'+
       '<input id="in-steps" type="number" inputmode="numeric" value="'+esc(rec.steps===undefined?"":rec.steps)+'"><span class="u2">steps</span></div></label>'+
+    '<label class="f"><div class="eyebrow">Protein <span style="color:var(--mute)">\u00b7 optional</span></div><div class="inp">'+
+      '<input id="in-protein" type="number" inputmode="numeric" value="'+esc(rec.protein===undefined?"":rec.protein)+'"><span class="u2">g</span></div></label>'+
     '<div class="eyebrow" style="margin:18px 0 7px">Workouts</div><div id="wo-list">'+woList()+'</div>'+
     '<div class="row"><input class="nm" id="d-name" placeholder="Add a workout">'+
       '<input class="sm" id="d-min" type="number" inputmode="numeric" placeholder="min">'+
@@ -375,7 +379,9 @@ function viewDash(){
         '<div class="sub">'+(nc? TYPE_LABEL[typeKey(nc.type)]+' from '+esc(longDate(nc.key)):'no change planned')+'</div>');
   out+=card("Intake \u00b7 week to date",null, big(fmt(cp.wtdAvg),"kcal/day",
         cp.wtdAvg===null?"":(cp.wtdAvg<=cp.wtdTargetAvg?"good":"bad"))+
-        '<div class="sub">planned '+fmt(cp.wtdTargetAvg)+' \u00b7 '+cp.wtdCount+' day'+(cp.wtdCount===1?"":"s")+'</div>');
+        '<div class="sub">planned '+fmt(cp.wtdTargetAvg)+' \u00b7 '+cp.wtdCount+' day'+(cp.wtdCount===1?"":"s")+'</div>'+
+        (function(){ var pr=agg(cp.weekKeys.filter(function(k){ return k<=TODAY; }),"protein"), pgl=num(S.goals.proteinG);
+          return '<div class="sub">protein '+(pr.count? fmt(pr.avg)+' g/day ('+pr.count+' d)' : 'not logged')+(pgl?' \u00b7 goal '+fmt(pgl)+' g':'')+'</div>'; })());
   out+=card("Steps \u00b7 week to date",null, big(fmt(sp.wtdAvg),"/day",
         sp.wtdAvg===null?"":(sp.wtdAvg>=sg?"good":"bad"))+'<div class="sub">goal '+fmt(sg)+'</div>');
   var xt=exTotals(cp.weekKeys), rg=goalVal("resistancePerWk"), ag=goalVal("aerobicPerWk"), mg=goalVal("aerobicMinPerWk");
@@ -731,6 +737,64 @@ function viewPlan(){
   out+=scheduleCard();
   return out;
 }
+/* ---------- Phase 4: weekly review ---------- */
+var REVIEW_WEEK = 0, REVIEW_SHOW = false;
+function reviewStart(){ return toKey(addDays(startOfWeek(fromKey(TODAY),+S.goals.weekStart),7*REVIEW_WEEK)); }
+function reviewMarkdown(){ return Report.weeklyMarkdown(S,reviewStart(),TODAY); }
+function copyText(text,okMsg){
+  function legacy(){
+    var ta=document.createElement("textarea"); ta.value=text; ta.setAttribute("readonly","");
+    ta.style.position="fixed"; ta.style.top="-1000px"; document.body.appendChild(ta);
+    ta.select(); ta.setSelectionRange(0,text.length);
+    var ok=false; try{ ok=document.execCommand("copy"); }catch(e){}
+    document.body.removeChild(ta);
+    if(ok) toast(okMsg); else { REVIEW_SHOW=true; render(true); toast("Select the text below and copy"); }
+  }
+  if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function(){ toast(okMsg); })["catch"](legacy);
+  else legacy();
+}
+function viewReview(){
+  var start=reviewStart(), C2=Report.weekWithComparisons(S,start,TODAY), w=C2.week, p=C2.prev, a=C2.avg4;
+  var end=w.end, title=fromKey(start).toLocaleDateString(undefined,{month:"short",day:"numeric"})+" \u2013 "+
+    fromKey(end).toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"});
+  var nav='<div class="seg"><button data-act="rv-wk" data-v="-1">\u2039</button><button class="'+(REVIEW_WEEK===0?"on":"")+
+    '" data-act="rv-wk" data-v="0">This week</button>'+(REVIEW_WEEK<0?'<button data-act="rv-wk" data-v="1">\u203a</button>':'')+'</div>';
+  var out=card("Weekly review \u00b7 "+esc(title),nav,
+    '<button class="btn" data-act="rv-copy" style="width:100%">Copy Weekly Review for AI</button>'+
+    '<div style="display:flex;gap:6px;margin-top:8px"><button class="btn ghost" data-act="rv-file" style="flex:1">Save as file</button>'+
+    '<button class="btn ghost" data-act="rv-show" style="flex:1">'+(REVIEW_SHOW?"Hide text":"Show text")+'</button></div>'+
+    (REVIEW_SHOW? '<textarea id="rv-text" rows="16" readonly style="margin-top:10px">'+esc(reviewMarkdown())+'</textarea>':'')+
+    '<p class="fine">Copies a self-contained Markdown summary to your clipboard to paste into ChatGPT or another tool. '+
+    'Nothing is sent anywhere by the app. Missing data is labelled \u201cnot recorded\u201d.'+
+    (w.complete?'':' This week is in progress ('+w.daysElapsed+' of 7 days).')+'</p>');
+  function row(label,f2,d,unit,kind){
+    var v=w[f2], pv= Report.hasData(p)? p[f2] : null, av=a[f2];
+    return '<tr><td style="white-space:normal">'+label+(kind?' <span style="color:var(--mute)">\u00b7 '+kind+'</span>':'')+'</td><td>'+
+      (v===null||v===undefined?"\u2014":fmt(v,d))+'</td><td style="color:var(--slate)">'+(pv===null||pv===undefined?"\u2014":fmt(pv,d))+
+      '</td><td style="color:var(--slate)">'+(av===null||av===undefined?"\u2014":fmt(av,d))+'</td></tr>';
+  }
+  var rows=[
+    row("Avg weight (lb)","avgWeight",1), row("Trend weight (lb)","trendEnd",1,"","calc"), row("Trend change (lb)","trendChange",1,"","calc"),
+    row("Avg calories","avgCalories",0), row("Avg protein (g)","avgProtein",0), row("Avg planned target","avgTarget",0,"","calc"),
+    row("Avg vs plan (kcal)","avgVsPlan",0,"","calc"), row("Maintenance","maintenance",0,"","est"), row("Avg deficit","estDeficit",0,"","est"),
+    row("Avg steps","avgSteps",0), row("Resistance sessions","resistance",0), row("Aerobic sessions","aerobic",0),
+    row("Aerobic minutes","aerobicMin",0), row("Running (mi)","runMi",1), row("Workout minutes","totalMin",0),
+    row("Workout kcal (secondary)","workoutKcal",0)
+  ].join("");
+  out+=card("This week vs before",null,'<div class="scroll"><table><thead><tr>'+
+    ["","This week","Last week","4-wk avg"].map(function(h){return '<th>'+h+'</th>';}).join("")+'</tr></thead><tbody>'+rows+'</tbody></table></div>'+
+    '<div class="sub">Logged: weight '+w.weighIns+'/'+w.daysElapsed+' \u00b7 calories '+w.calDays+'/'+w.daysElapsed+' \u00b7 protein '+
+      w.proteinDays+'/'+w.daysElapsed+' \u00b7 steps '+w.stepDays+'/'+w.daysElapsed+' days</div>'+
+    '<p class="fine">Last week and the 4-week average are shown where those weeks have data (the 4-week average needs at least two). '+
+    'calc = calculated from your entries; est = estimate.</p>');
+  var nx=Report.nextWeekPlan(S,toKey(addDays(fromKey(start),7)),TODAY);
+  out+=card("Following week",null,
+    nx.phases.map(function(r){ return '<div style="margin-bottom:6px"><span class="ph t-'+r.type+'" style="margin:0">'+TYPE_LABEL[r.type]+
+      (r.target!==null?' \u00b7 '+fmt(r.target)+' kcal':'')+'</span> <span class="fine">'+esc(longDate(r.start))+(r.end!==r.start?' \u2013 '+esc(longDate(r.end)):'')+'</span></div>'; }).join("")+
+    (nx.training.length? '<div class="sub">'+nx.training.map(function(t){ return esc(longDate(t.date).split(",")[0])+' '+esc(t.label)+
+      (t.minutes?' '+t.minutes+' min':''); }).join(" \u00b7 ")+'</div>':''));
+  return out;
+}
 function viewIntake(){
   var p=calPace(), s=seriesFor(RANGE), left=0;
   p.weekKeys.slice(p.idx).forEach(function(k){ if(p.targets[k]!==null) left+=p.targets[k]; });
@@ -925,6 +989,7 @@ function viewData(){
     '<div class="grid g2">'+
     gf("resistancePerWk","Resistance sessions","per wk","1")+gf("aerobicPerWk","Aerobic sessions","per wk","1")+
     gf("aerobicMinPerWk","Aerobic minutes","min/wk","5")+gf("vigorousMinPerWk","Vigorous minutes (optional)","min/wk","5")+
+    gf("proteinG","Daily protein","g","5")+
     '</div><p class="fine">Daily steps are in the goals above. Session and minute goals drive the Workouts tab and Dashboard; '+
     'workout calories are kept as a secondary number.</p>');
 
@@ -973,8 +1038,8 @@ function viewData(){
     '<p class="fine">For illness, procedures, travel or big fluid shifts. Days in a left-out period are removed from both '+
     'intake and weight when estimating maintenance; your entries themselves are kept and still shown everywhere else.</p>');
 
-  var buttons='<button class="btn ghost" data-act="exp-csv">Export CSV</button> '+
-    '<button class="btn ghost" data-act="exp-json">Export backup</button> '+
+  var first=a.length? a[0] : TODAY;
+  var buttons='<button class="btn ghost" data-act="exp-json">Export backup</button> '+
     '<button class="btn ghost" data-act="imp">Restore backup</button> '+
     (a.length? '<button class="btn danger'+(armed?" armed":"")+'" data-act="erase">'+
       (armed?"Tap again to erase":"Erase all entries")+'</button>'
@@ -989,7 +1054,15 @@ function viewData(){
       '</div></div><textarea id="exp-text" rows="7" readonly>'+esc(exportBuf.body)+'</textarea>'+
       '<div class="fine" style="margin-top:6px">On a phone, Share is the one that works \u2014 send it to Files, '+
       'Mail, or your cloud drive.</div></div>' : '';
-  out+=card("Your log",null, buttons+expArea+
+  var more='<div class="eyebrow" style="margin:18px 0 6px">Other exports</div>'+
+    '<div class="grid g2"><label class="f"><div class="eyebrow">From</div><div class="inp"><input id="x-from" type="date" value="'+esc(first)+'"></div></label>'+
+    '<label class="f"><div class="eyebrow">To</div><div class="inp"><input id="x-to" type="date" value="'+esc(TODAY)+'"></div></label></div>'+
+    '<div style="display:flex;flex-wrap:wrap;gap:6px">'+
+    [["x-range","Date range (JSON)"],["x-daily","Daily (CSV)"],["x-workouts","Workouts (CSV)"],["x-weekly","Weekly (CSV)"],["x-md","This week (Markdown)"]]
+      .map(function(b){ return '<button class="btn ghost" data-act="'+b[0]+'" style="padding:11px 12px">'+b[1]+'</button>'; }).join("")+'</div>'+
+    '<p class="fine">CSV columns starting <code>calc_</code> are calculated by the app; the rest are what you entered. A date-range '+
+    'JSON can be restored like a backup (it brings back those days only). Only the full backup counts as your last backup.</p>';
+  out+=card("Your log",null, buttons+expArea+more+
     '<p class="fine" id="persist-label">'+persistLabel()+'</p>'+
     '<p class="fine"><strong id="export-line">'+exportLineText()+'</strong> Entries live in this browser\u2019s storage '+
     'on this device \u2014 an export is the only copy that travels. Take one before a new phone, and before you ever '+
@@ -1022,7 +1095,7 @@ function gf(key,label,unit,step){
 }
 
 /* ================= render ================= */
-var TABS=[["checkin","Check in"],["dash","Dashboard"],["plan","Plan"],["weight","Weight"],["intake","Intake"],
+var TABS=[["checkin","Check in"],["dash","Dashboard"],["review","Review"],["plan","Plan"],["weight","Weight"],["intake","Intake"],
           ["steps","Steps"],["workouts","Workouts"],["data","Data"]];
 function renderBanners(){
   var h="";
@@ -1046,7 +1119,7 @@ function render(keepScroll){
   document.getElementById("since-label").textContent = a.length? "since "+a[0] : "no entries yet";
   document.getElementById("tabs").innerHTML = TABS.map(function(t){
     return '<button data-act="tab" data-v="'+t[0]+'" class="'+(TAB===t[0]?"on":"")+'">'+t[1]+'</button>'; }).join("");
-  var v = TAB==="checkin"?viewCheckin(): TAB==="dash"?viewDash(): TAB==="plan"?viewPlan(): TAB==="weight"?viewWeight():
+  var v = TAB==="checkin"?viewCheckin(): TAB==="dash"?viewDash(): TAB==="plan"?viewPlan(): TAB==="review"?viewReview(): TAB==="weight"?viewWeight():
           TAB==="intake"?viewIntake(): TAB==="steps"?viewSteps(): TAB==="workouts"?viewWorkouts(): viewData();
   document.getElementById("app").innerHTML=v;
   renderBanners();
@@ -1059,7 +1132,7 @@ function wireInputs(){
   if(de) de.addEventListener("change",function(){ entryDate=this.value||TODAY; loadEntry(); render(); });
   ["calories","steps","burn","lossRate","weightTarget","heightIn","startWeight","maintenanceKcal","maintenanceOverride",
    "kcalPerLb","tdeeMinDays","tdeeMinCoverage","tdeeMinWeighInRate","tdeeMaxGap","projDropPerLb",
-   "resistancePerWk","aerobicPerWk","aerobicMinPerWk","vigorousMinPerWk"].forEach(function(k){
+   "resistancePerWk","aerobicPerWk","aerobicMinPerWk","vigorousMinPerWk","proteinG"].forEach(function(k){
     var el=document.getElementById("g-"+k);
     if(el) el.addEventListener("change",function(){
       var v=num(this.value);
@@ -1181,9 +1254,14 @@ document.addEventListener("click",function(ev){
     readWorkoutInputs();
     var dn=document.getElementById("d-name").value, dk=document.getElementById("d-kcal").value;
     if(dn||dk) entryWorkouts.push({name:dn,minutes:document.getElementById("d-min").value,kcal:dk});
-    var rec={}, w=num(document.getElementById("in-weight").value),
-        c=num(document.getElementById("in-cal").value), st=num(document.getElementById("in-steps").value);
-    if(w!==null) rec.weight=w; if(c!==null) rec.calories=c; if(st!==null) rec.steps=st;
+    /* start from the existing record so fields this form doesn't show (added by other screens
+       or a newer version) are never dropped */
+    var rec={}, old=S.days[entryDate]||{}, kx;
+    for(kx in old) if(["weight","calories","steps","protein","workouts"].indexOf(kx)<0) rec[kx]=old[kx];
+    var w=num(document.getElementById("in-weight").value),
+        c=num(document.getElementById("in-cal").value), st=num(document.getElementById("in-steps").value),
+        pg=num(document.getElementById("in-protein").value);
+    if(w!==null) rec.weight=w; if(c!==null) rec.calories=c; if(st!==null) rec.steps=st; if(pg!==null) rec.protein=pg;
     var wo=entryWorkouts.filter(function(x){ return x.name || num(x.kcal)!==null; }).map(cleanWorkout);
     if(wo.length) rec.workouts=wo;
     var has=false, kk; for(kk in rec){ has=true; break; }
@@ -1238,6 +1316,21 @@ document.addEventListener("click",function(ev){
   }
   else if(act==="ev-del"){ S.events.splice(+v,1); saveState("Removed"); render(); }
   else if(act==="edit"){ entryDate=v; loadEntry(); TAB="checkin"; render(); }
+  else if(act==="rv-wk"){ REVIEW_WEEK = +v===0 ? 0 : Math.min(0,REVIEW_WEEK+(+v)); render(true); }
+  else if(act==="rv-copy"){ copyText(reviewMarkdown(),"Copied \u2014 paste it into your AI chat"); }
+  else if(act==="rv-show"){ REVIEW_SHOW=!REVIEW_SHOW; render(true); }
+  else if(act==="rv-file"){ exportBuf={name:"weekly-review-"+reviewStart()+".md",body:reviewMarkdown(),type:"text/markdown"}; TAB="data"; render(); }
+  else if(act.indexOf("x-")===0){
+    var xf=document.getElementById("x-from").value||allKeys()[0]||TODAY, xt=document.getElementById("x-to").value||TODAY;
+    if(xt<xf){ var xs=xf; xf=xt; xt=xs; }
+    var tag=xf+"_to_"+xt;
+    if(act==="x-range") exportBuf={name:"flowsheet-"+tag+".json",body:Report.rangeJson(S,xf,xt,TODAY),type:"application/json"};
+    else if(act==="x-daily") exportBuf={name:"flowsheet-daily-"+tag+".csv",body:Report.dailyCsv(S,xf,xt,TODAY),type:"text/csv"};
+    else if(act==="x-workouts") exportBuf={name:"flowsheet-workouts-"+tag+".csv",body:Report.workoutsCsv(S,xf,xt),type:"text/csv"};
+    else if(act==="x-weekly") exportBuf={name:"flowsheet-weekly-"+tag+".csv",body:Report.weeklyCsv(S,xf,xt,TODAY),type:"text/csv"};
+    else if(act==="x-md"){ REVIEW_WEEK=0; exportBuf={name:"weekly-review-"+reviewStart()+".md",body:reviewMarkdown(),type:"text/markdown"}; }
+    render();
+  }
   else if(act==="exp-csv"){
     var rows=[["date","weight","calories","steps","workout_kcal","workouts"].join(",")];
     allKeys().forEach(function(k){
@@ -1249,16 +1342,16 @@ document.addEventListener("click",function(ev){
     exportBuf={name:"checkin-"+TODAY+".csv",body:rows.join("\n"),type:"text/csv"}; render();
   }
   else if(act==="exp-json"){
-    exportBuf={name:"checkin-backup-"+TODAY+".json",body:Store.backupText(S),type:"application/json"}; render();
+    exportBuf={name:"checkin-backup-"+TODAY+".json",body:Store.backupText(S),type:"application/json",full:true}; render();
   }
   else if(act==="exp-close"){ exportBuf=null; render(); }
   else if(act==="share"){
     var blob=new Blob([exportBuf.body],{type:exportBuf.type}), file=null;
     try{ file=new File([blob],exportBuf.name,{type:exportBuf.type}); }catch(e){}
     if(navigator.share && file && navigator.canShare && navigator.canShare({files:[file]})){
-      navigator.share({files:[file],title:exportBuf.name}).then(markExported)["catch"](function(){});
+      navigator.share({files:[file],title:exportBuf.name}).then(exportDone)["catch"](function(){});
     } else if(navigator.share){
-      navigator.share({title:exportBuf.name,text:exportBuf.body}).then(markExported)["catch"](function(){});
+      navigator.share({title:exportBuf.name,text:exportBuf.body}).then(exportDone)["catch"](function(){});
     } else { toast("Use Save file or Copy"); }
   }
   else if(act==="dl"){
@@ -1266,13 +1359,13 @@ document.addEventListener("click",function(ev){
       var a2=document.createElement("a");
       a2.href=URL.createObjectURL(new Blob([exportBuf.body],{type:exportBuf.type}));
       a2.download=exportBuf.name; document.body.appendChild(a2); a2.click(); document.body.removeChild(a2);
-      markExported();
+      exportDone();
     }catch(e){ toast("Try Share instead"); }
   }
   else if(act==="copy"){
     var ta=document.getElementById("exp-text");
     ta.select(); ta.setSelectionRange(0,999999);
-    var done=function(){ markExported(); toast("Copied"); };
+    var done=function(){ exportDone(); toast("Copied"); };
     var legacy=function(){
       try{ if(document.execCommand("copy")) done(); else toast("Select and copy"); }
       catch(e){ toast("Select and copy"); }
