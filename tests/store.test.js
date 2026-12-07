@@ -165,3 +165,27 @@ test("restoring a backup with a plan replaces the plan; without one keeps it", (
   Store.mergeImport(S, Store.serialize(other));
   assert.equal(S.plan.cycle.pattern, "2:1");
 });
+
+/* ================= Phase 3 ================= */
+test("upgrade seeds the weekly exercise template, category map and exercise goals", () => {
+  const S = Store.parseStored(read("synthetic-backup-a.json"));
+  assert.equal(S.schedule.template["1"][0].cat, "resistance");
+  assert.deepEqual(S.categoryMap, {});
+  assert.equal(S.goals.resistancePerWk, 3);
+  assert.equal(S.goals.aerobicMinPerWk, 120);
+  S.categoryMap.cycle = "cycle_in";
+  S.schedule.log["2026-12-08"] = { t0: { status: "skipped" } };
+  const S2 = Store.parseStored(Store.serialize(S));
+  assert.deepEqual(S2.schedule, S.schedule);
+  assert.deepEqual(S2.categoryMap, S.categoryMap);
+});
+
+test("workouts with new optional fields survive save/reload and restore", () => {
+  const S = Store.blankState();
+  S.days["2026-12-09"] = { workouts: [{ name: "Easy run", minutes: 30, kcal: null, category: "run_out", distanceMi: 2.5,
+    avgHr: 140, maxHr: 158, paceMinMi: "12:00", elevFt: 40, rpe: 5, zoneMin: [0, 10, 12, 6, 2], notes: "felt fine" }] };
+  const back = Store.parseStored(Store.backupText(S));
+  assert.deepEqual(back.days, S.days);
+  const T = Store.mergeImport(Store.blankState(), Store.backupText(S));
+  assert.deepEqual(T.days, S.days);
+});

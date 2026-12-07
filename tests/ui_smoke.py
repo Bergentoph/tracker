@@ -12,7 +12,7 @@ import json, os, sys, glob, tempfile
 from playwright.sync_api import sync_playwright
 sys.path.insert(0, os.path.dirname(__file__))
 from ui_equivalence import serve, merged, ROOT, FIXED_NOW
-TABS = ["checkin", "dash", "plan", "weight", "intake", "steps", "workouts", "data"]
+TABS = ["checkin", "dash", "plan", "workouts", "weight", "intake", "steps", "data"]
 
 SHOTS = os.environ.get("SHOTS", os.path.join(tempfile.gettempdir(), "flowsheet-shots"))
 
@@ -63,13 +63,35 @@ def run(browser, url, name, state):
     page.click('#tabs button[data-v="checkin"]')
     page.fill("#in-weight", "263.8"); page.fill("#in-cal", "2050")
     page.fill("#d-name", "Walk"); page.fill("#d-min", "30")
+    page.click('button[data-act="wo-add"]')
+    page.fill("#d-name", "Easy jog"); page.fill("#d-min", "25")
+    page.click('button[data-act="wo-add"]')
+    page.click('button[data-act="wo-more"][data-v="1"]')
+    page.fill('.wo-f[data-i="1"][data-f="distanceMi"]', "2.1")
+    page.select_option('.wo-f[data-i="1"][data-f="rpe"]', "5")
+    page.fill('.wo-z[data-i="1"][data-z="3"]', "4")
+    page.select_option('.wo-f[data-i="1"][data-f="category"]', "run_tread")
+    page.screenshot(path=os.path.join(SHOTS, f"{name}-p3-checkin-details.png"), full_page=True)
     page.click('button[data-act="save-day"]')
+    # workouts tab: rename-category mapping, a status change, a template addition
+    page.click('#tabs button[data-v="workouts"]')
+    if page.query_selector('.cm-f[data-n="cycle"]'):
+        page.select_option('.cm-f[data-n="cycle"]', "cycle_out")
+    page.select_option('.tr-st[data-k="2026-12-01"][data-id="t0"]', "skipped")
+    page.click('button[data-act="tp-add"][data-v="0"]')
+    page.screenshot(path=os.path.join(SHOTS, f"{name}-p3-workouts.png"), full_page=True)
     page.reload(); page.wait_for_selector("#tabs button")
     S = json.loads(page.evaluate("()=>localStorage.getItem('dailyCheckin.v1')"))
     check(S.get("schemaVersion") == 2, "stored data is schema v2", fails)
     old_days = state["days"] if state else {}
     check(all(S["days"].get(k) == v for k, v in old_days.items() if k != "2026-12-06"), "every original day still stored unchanged", fails)
-    check(S["days"]["2026-12-06"]["workouts"] == [{"name": "Walk", "minutes": 30, "kcal": None}], "blank workout kcal stored as blank", fails)
+    wo = S["days"]["2026-12-06"]["workouts"]
+    check(wo[0] == {"name": "Walk", "minutes": 30, "kcal": None}, "blank workout kcal stored as blank", fails)
+    check(wo[1] == {"name": "Easy jog", "minutes": 25, "kcal": None, "distanceMi": 2.1, "rpe": 5, "category": "run_tread",
+                    "zoneMin": [None, None, None, 4, None]}, "workout details saved (category, distance, effort, zones)", fails)
+    check(S["schedule"]["log"].get("2026-12-01", {}).get("t0", {}).get("status") == "skipped", "training status saved", fails)
+    check(len(S["schedule"]["template"]["0"]) == 2, "template item added", fails)
+    if name == "real": check(S["categoryMap"].get("cycle") == "cycle_out", "name-level category saved", fails)
     check(any(e.get("label") == "test period" and e.get("excludeFromTdee") for e in S.get("events", [])), "left-out period saved and survives reload", fails)
     check(S["goals"]["tdeeMinCoverage"] == 0.75, "percent setting stored as a fraction", fails)
     P = S.get("plan", {})

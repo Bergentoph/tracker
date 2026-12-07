@@ -378,3 +378,59 @@ test("project: adaptation slows loss; maintenance weeks hold weight; goal and BM
   const ser = plan.series; for (let i = 1; i < ser.length; i++)
     if (C.plannedDay(C.defaultPlan(), ser[i].key).type === "maintenance") near(ser[i].w, ser[i - 1].w, 1e-9);
 });
+
+/* ================= Phase 3 ================= */
+test("inferCategory: Joe's workout names and common ones", () => {
+  const cases = { "Chest and biceps": "resistance", "Legs": "resistance", "Cycle": "cycle_in", "Cycle ": "cycle_in",
+    "Indoor cycle": "cycle_in", "Back and triceps": "resistance", "Walk": "walk_out", "Full body": "resistance",
+    "Whole body": "resistance", "Upper body": "resistance", "Lift": "resistance", "Long walk": "walk_out",
+    "Treadmill walk": "walk_tread", "Treadmill run": "run_tread", "Easy run": "run_out", "Neighborhood hill walk": "walk_out",
+    "Hike": "hike", "Outdoor ride": "cycle_out", "Intervals": "intervals", "Mobility": "mobility", "Shoveling snow": "functional",
+    "Pickleball": "sports", "Workout": "other", "": "other" };
+  for (const [n, c] of Object.entries(cases)) assert.equal(C.inferCategory(n), c, n);
+});
+
+test("workoutCategory: per-workout choice > per-name choice > suggestion; original name untouched", () => {
+  const w = { name: "Cycle ", minutes: 12 };
+  assert.deepEqual(C.workoutCategory(w, {}), { cat: "cycle_in", source: "suggested" });
+  assert.deepEqual(C.workoutCategory(w, { cycle: "cycle_out" }), { cat: "cycle_out", source: "name" });
+  assert.deepEqual(C.workoutCategory({ ...w, category: "intervals" }, { cycle: "cycle_out" }), { cat: "intervals", source: "workout" });
+  assert.equal(w.name, "Cycle ");
+});
+
+test("exerciseTotals: sessions by group, aerobic minutes, no double counting, kcal secondary", () => {
+  const days = {
+    "2026-12-07": { workouts: [{ name: "Upper body", minutes: 48, kcal: 320 }, { name: "Indoor cycle", minutes: 20, kcal: 200 }] },
+    "2026-12-08": { workouts: [{ name: "Walk", minutes: 40, kcal: null }] },
+    "2026-12-09": { workouts: [{ name: "Easy run", minutes: 30, distanceMi: 2.5, zoneMin: [0, 10, 12, 6, 2] }] },
+    "2026-12-10": { workouts: [{ name: "Mobility", minutes: 15 }] },
+  };
+  const t = C.exerciseTotals(days, Object.keys(days), {});
+  assert.equal(t.resistance, 1); assert.equal(t.aerobic, 3); assert.equal(t.mobility, 1);
+  assert.equal(t.sessions, 5);
+  assert.equal(t.aerobicMin, 90); assert.equal(t.totalMin, 153);
+  assert.equal(t.kcal, 520); assert.equal(t.kcalKnown, 2);
+  assert.equal(t.runMi, 2.5);
+  assert.equal(t.vigorousMin, 8);
+  assert.equal(t.moderateEquivalent, 90 - 8 + 16);
+  assert.equal(t.longestAerobic, 40);
+  assert.equal(C.exerciseTotals({ x: { workouts: [{ name: "Walk", minutes: 30 }] } }, ["x"], {}).moderateEquivalent, null);
+});
+
+test("plannedTraining: default template, auto 'logged', explicit statuses, moves", () => {
+  const sch = C.defaultSchedule();
+  const days = { "2026-12-07": { workouts: [{ name: "Upper body", minutes: 48 }] } };   // Monday
+  let p = C.plannedTraining(sch, days, {}, "2026-12-07", "2026-12-08");
+  assert.equal(p.length, 1); assert.equal(p[0].group, "resistance"); assert.equal(p[0].status, "logged");
+  assert.equal(C.plannedTraining(sch, {}, {}, "2026-12-08", "2026-12-08")[0].status, "open");        // Tue today
+  assert.equal(C.plannedTraining(sch, {}, {}, "2026-12-08", "2026-12-09")[0].status, "not logged");  // Tue, past
+  assert.equal(C.plannedTraining(sch, {}, {}, "2026-12-13", "2026-12-09")[0].status, "rest");        // Sunday
+  sch.log["2026-12-08"] = { t0: { status: "moved", movedTo: "2026-12-10" } };
+  sch.log["2026-12-09"] = { t0: { status: "skipped", note: "call night" } };
+  assert.equal(C.plannedTraining(sch, {}, {}, "2026-12-08", "2026-12-11")[0].status, "moved");
+  const thu = C.plannedTraining(sch, { "2026-12-10": { workouts: [{ name: "Walk", minutes: 40 }] } }, {}, "2026-12-10", "2026-12-11");
+  assert.equal(thu.length, 2);
+  assert.ok(thu[1].movedIn); assert.equal(thu[1].from, "2026-12-08");
+  assert.equal(thu[1].status, "logged");
+  assert.equal(C.plannedTraining(sch, {}, {}, "2026-12-09", "2026-12-11")[0].note, "call night");
+});

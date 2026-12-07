@@ -298,7 +298,7 @@ function viewCheckin(){
     (nc? '<div class="sub">'+TYPE_LABEL[typeKey(nc.type)]+' starts '+esc(longDate(nc.key))+' (in '+nc.inDays+' day'+(nc.inDays===1?"":"s")+').</div>':'')+
     '<div style="margin-top:16px">'+big(fmt(Math.max(0,Math.round(sp.evenSplit))),"steps today",
       sp.evenSplit<=sg?"good":"bad")+
-    '<div class="sub">Week to date '+fmt(sp.wtdAvg)+' / day.</div></div>'+
+    '<div class="sub">Week to date '+fmt(sp.wtdAvg)+' / day.</div>'+trainingToday()+'</div>'+
     '<div class="grid g2" style="margin-top:16px">'+
       '<div><div class="eyebrow" style="margin-bottom:4px">Calories this week</div>'+
         strip(cp,"calories",targetFor,"under",function(v){return fmt(v);})+'</div>'+
@@ -329,13 +329,34 @@ function viewCheckin(){
               '" style="font-family:var(--mono);font-size:13px;border:1px solid var(--line);padding:7px">';
   return card("Today's number",null,top)+card("Log a day",dateCtl,form);
 }
+var WO_FIELDS=[["distanceMi","Distance","mi","0.01"],["avgHr","Avg HR","bpm","1"],["maxHr","Max HR","bpm","1"],
+                 ["paceMinMi","Avg pace","min/mi","text"],["elevFt","Elevation gain","ft","1"]];
 function woList(){
   if(!entryWorkouts.length) return "";
   return entryWorkouts.map(function(w,i){
-    return '<div class="row"><input class="nm wo-n" data-i="'+i+'" value="'+esc(w.name||"")+'" placeholder="Workout">'+
+    var wc=Calc.workoutCategory(w,S.categoryMap);
+    var row='<div class="row"><input class="nm wo-n" data-i="'+i+'" value="'+esc(w.name||"")+'" placeholder="Workout">'+
       '<input class="sm wo-m" data-i="'+i+'" type="number" inputmode="numeric" value="'+esc(w.minutes===null||w.minutes===undefined?"":w.minutes)+'" placeholder="min">'+
       '<input class="md wo-k" data-i="'+i+'" type="number" inputmode="numeric" value="'+esc(w.kcal===null||w.kcal===undefined?"":w.kcal)+'" placeholder="kcal">'+
-      '<button class="x" data-act="wo-del" data-v="'+i+'">\u00d7</button></div>';
+      '<button class="x" data-act="wo-del" data-v="'+i+'">\u00d7</button></div>'+
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin:-3px 0 8px">'+
+        '<span class="fine">'+esc(catLabel(wc.cat))+(wc.source==="suggested"?' \u00b7 suggested':'')+'</span>'+
+        '<button class="x" data-act="wo-more" data-v="'+i+'" style="font-size:10.5px;font-family:var(--mono);letter-spacing:.1em">'+(w._open?"HIDE DETAILS":"DETAILS")+'</button></div>';
+    if(!w._open) return row;
+    var f=function(k){ return w[k]===null||w[k]===undefined?"":w[k]; }, z=w.zoneMin||[], j;
+    var det='<div style="border-left:2px solid var(--line);padding:4px 0 6px 10px;margin:0 0 12px">'+
+      '<label class="f"><div class="eyebrow">Category</div><div class="inp"><select class="wo-f" data-i="'+i+'" data-f="category">'+
+        catOptions(w.category||"",true,Calc.workoutCategory({name:w.name},S.categoryMap).cat)+'</select></div></label>'+
+      '<div class="grid g2" style="gap:8px">'+WO_FIELDS.map(function(x){
+        return '<label class="f" style="margin:0"><div class="eyebrow">'+x[1]+'</div><div class="inp"><input class="wo-f" data-i="'+i+'" data-f="'+x[0]+'" '+
+          (x[3]==="text"? 'type="text" placeholder="mm:ss"' : 'type="number" step="'+x[3]+'" inputmode="decimal"')+' value="'+esc(f(x[0]))+'"><span class="u2">'+x[2]+'</span></div></label>'; }).join("")+
+        '<label class="f" style="margin:0"><div class="eyebrow">Effort (1\u201310)</div><div class="inp"><select class="wo-f" data-i="'+i+'" data-f="rpe"><option value="">\u2014</option>'+
+          [1,2,3,4,5,6,7,8,9,10].map(function(n){ return '<option value="'+n+'"'+(+f("rpe")===n?" selected":"")+'>'+n+'</option>'; }).join("")+'</select></div></label>'+
+      '</div>'+
+      '<div class="eyebrow" style="margin:10px 0 4px">Heart-rate zone minutes</div><div class="row">';
+    for(j=0;j<5;j++) det+='<input class="sm wo-z" data-i="'+i+'" data-z="'+j+'" type="number" inputmode="numeric" placeholder="Z'+(j+1)+'" value="'+esc(z[j]===null||z[j]===undefined?"":z[j])+'" style="width:0;flex:1">';
+    det+='</div><label class="f"><div class="eyebrow">Notes</div><div class="inp"><input class="wo-f" data-i="'+i+'" data-f="notes" type="text" value="'+esc(f("notes"))+'" style="font-family:var(--sans);font-size:16px"></div></label></div>';
+    return row+det;
   }).join("");
 }
 
@@ -357,8 +378,11 @@ function viewDash(){
         '<div class="sub">planned '+fmt(cp.wtdTargetAvg)+' \u00b7 '+cp.wtdCount+' day'+(cp.wtdCount===1?"":"s")+'</div>');
   out+=card("Steps \u00b7 week to date",null, big(fmt(sp.wtdAvg),"/day",
         sp.wtdAvg===null?"":(sp.wtdAvg>=sg?"good":"bad"))+'<div class="sub">goal '+fmt(sg)+'</div>');
-  out+=card("Workouts \u00b7 this week",null, big(fmt(burnTotal),"kcal", burnTotal>=bg?"good":"")+
-        '<div class="sub">'+sess+' session'+(sess===1?"":"s")+' \u00b7 goal '+fmt(bg)+'</div>');
+  var xt=exTotals(cp.weekKeys), rg=goalVal("resistancePerWk"), ag=goalVal("aerobicPerWk"), mg=goalVal("aerobicMinPerWk");
+  out+=card("Training \u00b7 this week",null,
+        '<div class="sub" style="margin-top:0">RESISTANCE</div>'+big(xt.resistance+(rg?' / '+rg:''),"sessions",vsGoal(xt.resistance,rg))+
+        '<div class="sub">AEROBIC</div>'+big(xt.aerobic+(ag?' / '+ag:''),"sessions",vsGoal(xt.aerobic,ag))+
+        '<div class="sub">'+fmt(xt.aerobicMin)+(mg?' / '+fmt(mg):'')+' aerobic min \u00b7 '+fmt(burnTotal)+' workout kcal</div>');
   out+='</div>';
 
   out+=maintenanceCard();
@@ -747,34 +771,142 @@ function viewSteps(){
   out+=card("Averages",null,compare("steps",g,"over",0));
   return out;
 }
+/* ---------- Phase 3: exercise ---------- */
+var TRAIN_WEEK = 0;
+function catLabel(c){ return Calc.CAT[c]? Calc.CAT[c].label : (Calc.GROUP_LABEL[c]||c); }
+function itemLabel(it){ return it.label || (it.cat==="aerobic"? "Aerobic session" : catLabel(it.cat)); }
+function weekKeysAt(offset){
+  var ws=addDays(startOfWeek(fromKey(TODAY),+S.goals.weekStart),7*offset), out=[], i;
+  for(i=0;i<7;i++) out.push(toKey(addDays(ws,i)));
+  return out;
+}
+function exTotals(keys){ return Calc.exerciseTotals(S.days,keys,S.categoryMap); }
+function catOptions(sel,withSuggested,suggested){
+  return (withSuggested? '<option value="">Suggested: '+esc(catLabel(suggested))+'</option>':'')+
+    Calc.CATEGORIES.map(function(c){ return '<option value="'+c[0]+'"'+(sel===c[0]?" selected":"")+'>'+c[1]+'</option>'; }).join("");
+}
+function planCatOptions(sel){
+  var opts=[["resistance","Resistance training"],["aerobic","Aerobic (any)"]]
+    .concat(Calc.CATEGORIES.filter(function(c){ return c[2]==="aerobic"; }).map(function(c){ return [c[0],"\u2003"+c[1]]; }))
+    .concat([["mobility","Mobility or rehabilitation"],["activity","Recreational / functional"],["rest","Rest"]]);
+  return opts.map(function(o){ return '<option value="'+o[0]+'"'+(sel===o[0]?" selected":"")+'>'+o[1]+'</option>'; }).join("");
+}
+var STATUS_LABEL={ done:"Done", modified:"Modified", skipped:"Skipped", moved:"Moved", logged:"Logged", open:"Planned",
+                   "not logged":"Not logged", rest:"Rest" };
+var STATUS_TONE={ done:"good", logged:"good", modified:"warn", skipped:"bad", moved:"", open:"", "not logged":"bad", rest:"" };
+function trainingToday(){
+  var items=Calc.plannedTraining(S.schedule,S.days,S.categoryMap,TODAY,TODAY);
+  if(!items.length) return "";
+  return '<div class="sub">Training today: '+items.map(function(x){
+    return esc(itemLabel(x.item))+(x.item.minutes? ' '+esc(x.item.minutes)+' min':'')+' <span class="'+STATUS_TONE[x.status]+'">('+
+      STATUS_LABEL[x.status].toLowerCase()+')</span>'; }).join(", ")+'</div>';
+}
+function goalVal(k){ return num(S.goals[k]); }
+function vsGoal(v,g){ return g? (v>=g?"good":"") : ""; }
+function trainingCard(){
+  var keys=weekKeysAt(TRAIN_WEEK), t=exTotals(keys), lab=fromKey(keys[0]).toLocaleDateString(undefined,{month:"short",day:"numeric"});
+  var rows=keys.map(function(k){
+    var items=Calc.plannedTraining(S.schedule,S.days,S.categoryMap,k,TODAY), d=fromKey(k);
+    var logged=((S.days[k]||{}).workouts||[]).map(function(w){ return esc(w.name||"Workout")+(num(w.minutes)!==null?' '+fmt(w.minutes)+'m':''); }).join(", ");
+    var body=items.map(function(x){
+      var moveOpts=[], i; for(i=-3;i<=7;i++){ if(!i) continue; var mk=toKey(addDays(d,i)); if(mk<TODAY && x.status!=="moved") continue;
+        moveOpts.push('<option value="move:'+mk+'"'+(x.status==="moved"&&x.movedTo===mk?" selected":"")+'>Move to '+esc(longDate(mk))+'</option>'); }
+      var sel = x.group==="rest" ? '' :
+        '<select class="inline-inp tr-st" data-k="'+k+'" data-id="'+x.id+'" style="min-height:36px;padding:6px;font-size:13px;width:auto;max-width:100%">'+
+        '<option value="">'+(x.status==="logged"?"Logged (auto)":x.status==="open"?"Planned":x.status==="not logged"?"Not logged":"Auto")+'</option>'+
+        ["done","modified","skipped"].map(function(s2){ return '<option value="'+s2+'"'+(x.status===s2?" selected":"")+'>'+STATUS_LABEL[s2]+'</option>'; }).join("")+
+        (x.movedIn? '' : moveOpts.join(""))+'</select>';
+      return '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;margin-top:4px;flex-wrap:wrap">'+
+        '<span>'+esc(itemLabel(x.item))+(x.item.minutes?' \u00b7 '+esc(x.item.minutes)+' min':'')+(x.item.intensity?' \u00b7 '+esc(x.item.intensity):'')+
+        (x.movedIn?' <span class="fine">(moved from '+esc(longDate(x.from))+')</span>':'')+
+        ' <span class="'+STATUS_TONE[x.status]+'" style="font-family:var(--mono);font-size:11px">'+
+          (x.status==="moved"? "moved to "+esc(longDate(x.movedTo)) : STATUS_LABEL[x.status])+'</span></span>'+sel+'</div>';
+    }).join("");
+    return '<div style="padding:9px 0;border-bottom:1px solid var(--line2)'+(k===TODAY?';background:#f8fafc':'')+'">'+
+      '<div class="eyebrow">'+esc(longDate(k))+'</div>'+(body||'<div class="fine">Nothing planned.</div>')+
+      (logged? '<div class="sub">Logged: '+logged+'</div>':'')+'</div>';
+  }).join("");
+  var rg=goalVal("resistancePerWk"), ag=goalVal("aerobicPerWk"), mg=goalVal("aerobicMinPerWk");
+  return card("Training \u00b7 week of "+esc(lab),
+    '<div class="seg"><button data-act="tr-wk" data-v="-1">\u2039</button><button class="'+(TRAIN_WEEK===0?"on":"")+'" data-act="tr-wk" data-v="0">This week</button><button data-act="tr-wk" data-v="1">\u203a</button></div>',
+    '<div class="grid g3">'+
+      '<div><div class="eyebrow">Resistance</div>'+big(t.resistance+(rg?' / '+fmt(rg):''),"sessions",vsGoal(t.resistance,rg))+'</div>'+
+      '<div><div class="eyebrow">Aerobic</div>'+big(t.aerobic+(ag?' / '+fmt(ag):''),"sessions",vsGoal(t.aerobic,ag))+'</div>'+
+      '<div><div class="eyebrow">Aerobic minutes</div>'+big(fmt(t.aerobicMin)+(mg?' / '+fmt(mg):''),"min",vsGoal(t.aerobicMin,mg))+'</div>'+
+    '</div>'+rows+
+    '<p class="fine">A planned session shows as logged automatically when a workout in the same group (resistance, aerobic\u2026) '+
+    'is recorded that day. Use the menu to mark it done, modified, skipped or moved. The app never changes your plan or '+
+    'raises intensity on its own.</p>');
+}
+function templateCard(){
+  var ws=+S.goals.weekStart, i, out='';
+  for(i=0;i<7;i++){
+    var dw=String((ws+i)%7), items=(S.schedule.template[dw]||[]);
+    out+='<div style="padding:9px 0;border-bottom:1px solid var(--line2)"><div class="ch" style="padding:0;border:0">'+
+      '<div class="eyebrow">'+["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"][+dw]+'</div>'+
+      '<button class="x" data-act="tp-add" data-v="'+dw+'" style="font-size:11px;font-family:var(--mono);letter-spacing:.1em">+ ADD</button></div>'+
+      items.map(function(it,j){
+        return '<div class="grid g2" style="gap:6px;margin-top:6px">'+
+          '<select class="inline-inp tp-f" data-d="'+dw+'" data-i="'+j+'" data-f="cat">'+planCatOptions(it.cat)+'</select>'+
+          '<div class="row" style="margin:0"><input class="sm tp-f" data-d="'+dw+'" data-i="'+j+'" data-f="minutes" type="number" inputmode="numeric" placeholder="min" value="'+esc(it.minutes||"")+'">'+
+          '<input class="nm tp-f" data-d="'+dw+'" data-i="'+j+'" data-f="intensity" placeholder="intensity" value="'+esc(it.intensity||"")+'">'+
+          '<button class="x" data-act="tp-del" data-v="'+dw+':'+j+'">\u00d7</button></div>'+
+          '<input class="inline-inp tp-f" data-d="'+dw+'" data-i="'+j+'" data-f="label" placeholder="Name / notes (optional)" value="'+esc(it.label||"")+'" style="font-family:var(--sans);grid-column:1/-1">'+
+        '</div>'; }).join("")+'</div>';
+  }
+  return card("Weekly plan template",null,out+
+    '<p class="fine">Repeats every week. Minutes and intensity are whatever you set \u2014 the app doesn\u2019t prescribe them.</p>');
+}
 function viewWorkouts(){
-  var bg=num(S.goals.burn)||0, p=pace("calories",num(S.goals.calories)||0);
-  var total=p.weekKeys.reduce(function(t,k){ return t+(dayBurn(S.days[k])||0); },0);
-  var sess=p.weekKeys.reduce(function(t,k){ return t+((S.days[k]&&S.days[k].workouts)?S.days[k].workouts.length:0); },0);
-  var lg=ledger().slice(0,26).reverse();
-  var out='<div class="grid g3">'+
-    card("This week",null,big(fmt(total),"kcal"))+
-    card("Sessions",null,big(fmt(sess),"this week"))+
-    card("Weekly goal",null,big(fmt(bg),"kcal"))+'</div>';
-  out+=card("Workout calories by week",null, lg.length? chart({id:"k1",h:200,zero:true,ref:bg,
-      labels:lg.map(function(r){return r.label;}),
-      series:[{name:"week total",data:lg.map(function(r){return r.burn;}),color:"#9f1239",type:"bar"}]})
-      : '<div class="fine">Nothing logged yet.</div>');
-  var keys=keysBack(fromKey(TODAY),90), map={}, order=[];
-  keys.forEach(function(k){ ((S.days[k]||{}).workouts||[]).forEach(function(w){
-    var n=w.name||"Workout";
-    if(!map[n]){ map[n]={n:n,c:0,kcal:0,min:0}; order.push(map[n]); }
-    map[n].c++; map[n].kcal+=num(w.kcal)||0; map[n].min+=num(w.minutes)||0; }); });
-  order.sort(function(a,b){ return b.kcal-a.kcal; });
-  out+=card("By type \u00b7 last 90 days",null, order.length?
-    '<div class="scroll"><table><thead><tr>'+["Type","Sessions","Minutes","Total kcal","kcal / session"]
+  var out=trainingCard();
+  /* week by week */
+  var weeks=[], i; for(i=0;i>-12;i--) weeks.push({ k:weekKeysAt(i) });
+  weeks.forEach(function(w){ w.t=exTotals(w.k); });
+  var mg=goalVal("aerobicMinPerWk"), anyVig=weeks.some(function(w){ return w.t.vigorousKnown; });
+  out+=card("Week by week",null,
+    chart({id:"x1",h:170,zero:true,ref:mg,labels:weeks.slice().reverse().map(function(w){ var d=fromKey(w.k[0]); return (d.getMonth()+1)+"/"+d.getDate(); }),
+      series:[{name:"aerobic min",data:weeks.slice().reverse().map(function(w){ return w.t.aerobicMin; }),color:"#0f766e",type:"bar"}]})+
+    '<div class="fine">Aerobic minutes per week; dashed line is your goal.</div>'+
+    '<div class="scroll" style="margin-top:10px"><table><thead><tr>'+
+      ["Week of","Resist.","Aerobic","Aer. min"].concat(anyVig?["Vig. min","Mod-eq"]:[]).concat(["Run mi","Total min","kcal"])
       .map(function(h){return '<th>'+h+'</th>';}).join("")+'</tr></thead><tbody>'+
-    order.map(function(r){ return '<tr><td>'+esc(r.n)+'</td><td>'+r.c+'</td><td>'+fmt(r.min)+
-      '</td><td>'+fmt(r.kcal)+'</td><td>'+fmt(r.kcal/r.c)+'</td></tr>'; }).join("")+'</tbody></table></div>'
+    weeks.map(function(w){ var t=w.t, d=fromKey(w.k[0]);
+      return '<tr><td>'+(d.getMonth()+1)+'/'+d.getDate()+'</td><td>'+t.resistance+'</td><td>'+t.aerobic+'</td><td>'+fmt(t.aerobicMin)+'</td>'+
+        (anyVig? '<td>'+(t.vigorousKnown?fmt(t.vigorousMin):"\u2014")+'</td><td>'+(t.moderateEquivalent===null?"\u2014":fmt(t.moderateEquivalent))+'</td>':'')+
+        '<td>'+(t.runMi?fmt(t.runMi,1):"\u2014")+'</td><td>'+fmt(t.totalMin)+'</td><td style="color:var(--slate)">'+(t.kcalKnown?fmt(t.kcal):"\u2014")+'</td></tr>'; }).join("")+
+    '</tbody></table></div>'+
+    '<p class="fine">Each workout counts once, in its category\u2019s group. Recreational sports and yardwork count as activity, '+
+    'not aerobic sessions. Vigorous minutes come from heart-rate zone 4 + 5 minutes when you enter them; moderate-equivalent '+
+    'minutes = moderate + 2 \u00d7 vigorous and are shown separately from actual minutes. Calories are kept as a secondary number.</p>');
+  /* by category, 90 days */
+  var t90=exTotals(keysBack(fromKey(TODAY),90)), cats=Object.keys(t90.byCat).sort(function(a,b){ return t90.byCat[b].n-t90.byCat[a].n; });
+  out+=card("By category \u00b7 last 90 days",null, cats.length? '<div class="scroll"><table><thead><tr>'+
+    ["Category","Group","Sessions","Minutes"].map(function(h){return '<th>'+h+'</th>';}).join("")+'</tr></thead><tbody>'+
+    cats.map(function(c){ return '<tr><td>'+esc(catLabel(c))+'</td><td>'+esc(Calc.GROUP_LABEL[Calc.groupOf(c)])+'</td><td>'+
+      t90.byCat[c].n+'</td><td>'+fmt(t90.byCat[c].min)+'</td></tr>'; }).join("")+'</tbody></table></div>'
     : '<div class="fine">No workouts logged in the last 90 days.</div>');
-  out+=card("Averages",null,compare("burn",Math.round(bg/7),"over",0)+
-    '<p class="fine">Averages here are per day, rest days included. Your weekly goal divided by seven is '+
-    fmt(bg/7)+' kcal/day.</p>');
+  /* name \u2192 category corrections */
+  var names={}, order=[];
+  allKeys().forEach(function(k){ ((S.days[k]||{}).workouts||[]).forEach(function(w){
+    var nk=Calc.nameKey(w.name); if(!nk) return;
+    if(!names[nk]){ names[nk]={ name:String(w.name).trim(), n:0 }; order.push(nk); } names[nk].n++; }); });
+  order.sort(function(a,b){ return names[b].n-names[a].n; });
+  out+=card("Workout names",null, order.length? '<div class="scroll"><table><thead><tr>'+
+    ["Name","Times","Category"].map(function(h){return '<th>'+h+'</th>';}).join("")+'</tr></thead><tbody>'+
+    order.map(function(nk){ var sug=Calc.inferCategory(names[nk].name);
+      return '<tr><td>'+esc(names[nk].name)+'</td><td>'+names[nk].n+'</td><td><select class="inline-inp cm-f" data-n="'+esc(nk)+
+        '" style="min-height:34px;padding:5px;font-size:12.5px;width:auto">'+catOptions(S.categoryMap[nk]||"",true,sug)+'</select></td></tr>'; }).join("")+
+    '</tbody></table></div><p class="fine">Categories are suggested from the name. Pick one here to apply it to every workout with '+
+    'that name, past and future; your original names are never changed. A category set on a single workout (Check in \u2192 Details) wins.</p>'
+    : '<div class="fine">No workouts yet.</div>');
+  out+=templateCard();
+  /* calories, secondary */
+  var bg=num(S.goals.burn)||0, lg=ledger().slice(0,26).reverse();
+  out+=card("Workout calories by week \u00b7 secondary",null, lg.length? chart({id:"k1",h:160,zero:true,ref:bg,
+      labels:lg.map(function(r){return r.label;}),
+      series:[{name:"week total",data:lg.map(function(r){return r.burn;}),color:"#9f1239",type:"bar"}]})+
+      '<div class="fine">Watch estimates. Not added to the maintenance estimate.</div>'
+      : '<div class="fine">Nothing logged yet.</div>');
   return out;
 }
 function viewData(){
@@ -782,12 +914,19 @@ function viewData(){
   var out=card("Goals",null,
     '<div class="grid g2">'+
     gf("calories","Deficit-day calories","kcal","1")+gf("steps","Daily steps","steps","1")+
-    gf("burn","Weekly workout burn","kcal","1")+gf("lossRate","Target loss rate","lb/wk","0.25")+
+    gf("burn","Weekly workout calories (secondary)","kcal","1")+gf("lossRate","Target loss rate","lb/wk","0.25")+
     gf("weightTarget","Goal weight","lb","0.5")+
     '<label class="f"><div class="eyebrow">Week starts</div><div class="inp">'+
       '<select id="g-weekStart"><option value="0"'+(+S.goals.weekStart===0?" selected":"")+'>Sunday</option>'+
       '<option value="1"'+(+S.goals.weekStart===1?" selected":"")+'>Monday</option></select></div></label>'+
     '</div>');
+
+  out+=card("Weekly exercise goals",null,
+    '<div class="grid g2">'+
+    gf("resistancePerWk","Resistance sessions","per wk","1")+gf("aerobicPerWk","Aerobic sessions","per wk","1")+
+    gf("aerobicMinPerWk","Aerobic minutes","min/wk","5")+gf("vigorousMinPerWk","Vigorous minutes (optional)","min/wk","5")+
+    '</div><p class="fine">Daily steps are in the goals above. Session and minute goals drive the Workouts tab and Dashboard; '+
+    'workout calories are kept as a secondary number.</p>');
 
   out+=card("Body & starting point",null,
     '<div class="grid g2">'+
@@ -919,19 +1058,47 @@ function wireInputs(){
   var de=document.getElementById("entry-date");
   if(de) de.addEventListener("change",function(){ entryDate=this.value||TODAY; loadEntry(); render(); });
   ["calories","steps","burn","lossRate","weightTarget","heightIn","startWeight","maintenanceKcal","maintenanceOverride",
-   "kcalPerLb","tdeeMinDays","tdeeMinCoverage","tdeeMinWeighInRate","tdeeMaxGap","projDropPerLb"].forEach(function(k){
+   "kcalPerLb","tdeeMinDays","tdeeMinCoverage","tdeeMinWeighInRate","tdeeMaxGap","projDropPerLb",
+   "resistancePerWk","aerobicPerWk","aerobicMinPerWk","vigorousMinPerWk"].forEach(function(k){
     var el=document.getElementById("g-"+k);
     if(el) el.addEventListener("change",function(){
       var v=num(this.value);
       if(v!==null && PCT_KEYS[k]) v=v/100;
       if(v!==null && v<0) v=null;
-      S.goals[k] = (k==="weightTarget"||k==="maintenanceOverride") ? (v===null?"":v) : (v===null?DEFAULTS[k]:v);
+      S.goals[k] = (k==="weightTarget"||k==="maintenanceOverride"||k==="vigorousMinPerWk") ? (v===null?"":v) : (v===null?DEFAULTS[k]:v);
       saveState("Saved");
       if(TAB==="plan") render(true);
     });
   });
   var ws=document.getElementById("g-weekStart");
   if(ws) ws.addEventListener("change",function(){ S.goals.weekStart=+this.value; saveState("Goal saved"); render(); });
+  Array.prototype.forEach.call(document.querySelectorAll(".tr-st"),function(el){
+    el.addEventListener("change",function(){
+      var k=this.getAttribute("data-k"), id=this.getAttribute("data-id"), val=this.value;
+      if(!S.schedule.log[k]) S.schedule.log[k]={};
+      if(!val) delete S.schedule.log[k][id];
+      else if(val.indexOf("move:")===0) S.schedule.log[k][id]={ status:"moved", movedTo:val.slice(5) };
+      else S.schedule.log[k][id]={ status:val };
+      if(!Object.keys(S.schedule.log[k]).length) delete S.schedule.log[k];
+      saveState("Saved"); render(true);
+    });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll(".tp-f"),function(el){
+    el.addEventListener("change",function(){
+      var it=(S.schedule.template[this.getAttribute("data-d")]||[])[+this.getAttribute("data-i")]; if(!it) return;
+      var f=this.getAttribute("data-f"), val=this.value.trim();
+      if(f==="minutes"){ var n2=num(val); if(n2===null) delete it.minutes; else it.minutes=n2; }
+      else if(val) it[f]=val; else delete it[f];
+      saveState("Saved");
+    });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll(".cm-f"),function(el){
+    el.addEventListener("change",function(){
+      var nk=this.getAttribute("data-n");
+      if(this.value) S.categoryMap[nk]=this.value; else delete S.categoryMap[nk];
+      saveState("Saved"); render(true);
+    });
+  });
   var pa=document.getElementById("g-projAdjust");
   if(pa) pa.addEventListener("change",function(){ S.goals.projAdjust=this.checked; saveState("Saved"); render(true); });
   var pw=document.getElementById("g-tdeePreferredWindow");
@@ -948,7 +1115,20 @@ function wireInputs(){
 }
 function loadEntry(){
   var rec=S.days[entryDate]||{};
-  entryWorkouts = (rec.workouts||[]).map(function(w){ return {name:w.name,minutes:w.minutes,kcal:w.kcal}; });
+  /* copy every field so details entered elsewhere (or by a newer version) are never dropped */
+  entryWorkouts = (rec.workouts||[]).map(function(w){ var c={}, k; for(k in w) c[k]=w[k];
+    if(w.zoneMin) c.zoneMin=w.zoneMin.slice(); return c; });
+}
+/* Normalize a workout from the form. Unknown fields are kept; empty optional fields are left out. */
+function cleanWorkout(x){
+  var o={}, k;
+  for(k in x) if(k.charAt(0)!=="_" && ["name","minutes","kcal"].indexOf(k)<0) o[k]=x[k];
+  var out={ name:x.name||"Workout", minutes:num(x.minutes), kcal:num(x.kcal) };
+  ["distanceMi","avgHr","maxHr","elevFt","rpe"].forEach(function(f){ var v=num(o[f]); delete o[f]; if(v!==null) out[f]=v; });
+  ["paceMinMi","notes","category"].forEach(function(f){ var v=o[f]; delete o[f]; v=(v===null||v===undefined)?"":String(v).trim(); if(v) out[f]=v; });
+  if(o.zoneMin){ var z=o.zoneMin.map(num); delete o.zoneMin; if(z.some(function(v){ return v!==null; })) out.zoneMin=z; }
+  for(k in o) out[k]=o[k];
+  return out;
 }
 function readWorkoutInputs(){
   var ns=document.querySelectorAll(".wo-n"), ms=document.querySelectorAll(".wo-m"), ks=document.querySelectorAll(".wo-k"), i;
@@ -956,6 +1136,12 @@ function readWorkoutInputs(){
     var idx=+ns[i].getAttribute("data-i");
     if(entryWorkouts[idx]){ entryWorkouts[idx].name=ns[i].value; entryWorkouts[idx].minutes=ms[i].value; entryWorkouts[idx].kcal=ks[i].value; }
   }
+  var fs=document.querySelectorAll(".wo-f");
+  for(i=0;i<fs.length;i++){ var w=entryWorkouts[+fs[i].getAttribute("data-i")]; if(w) w[fs[i].getAttribute("data-f")]=fs[i].value; }
+  var zs=document.querySelectorAll(".wo-z");
+  for(i=0;i<zs.length;i++){ var w2=entryWorkouts[+zs[i].getAttribute("data-i")]; if(!w2) continue;
+    if(!w2.zoneMin) w2.zoneMin=[null,null,null,null,null];
+    w2.zoneMin[+zs[i].getAttribute("data-z")]=zs[i].value; }
 }
 function importJSON(text){
   try{
@@ -983,6 +1169,11 @@ document.addEventListener("click",function(ev){
     document.getElementById("d-kcal").value="";
     document.getElementById("wo-list").innerHTML=woList();
   }
+  else if(act==="wo-more"){ readWorkoutInputs(); var wm2=entryWorkouts[+v]; if(wm2) wm2._open=!wm2._open;
+    document.getElementById("wo-list").innerHTML=woList(); }
+  else if(act==="tr-wk"){ TRAIN_WEEK = +v===0 ? 0 : TRAIN_WEEK+(+v); render(true); }
+  else if(act==="tp-add"){ var tl=S.schedule.template[v]||(S.schedule.template[v]=[]); tl.push({ cat:"aerobic" }); saveState("Added"); render(true); }
+  else if(act==="tp-del"){ var pr2=v.split(":"); S.schedule.template[pr2[0]].splice(+pr2[1],1); saveState("Removed"); render(true); }
   else if(act==="wo-del"){ readWorkoutInputs(); entryWorkouts.splice(+v,1);
     document.getElementById("wo-list").innerHTML=woList(); }
   else if(act==="wo-name"){ document.getElementById("d-name").value=v; }
@@ -993,8 +1184,7 @@ document.addEventListener("click",function(ev){
     var rec={}, w=num(document.getElementById("in-weight").value),
         c=num(document.getElementById("in-cal").value), st=num(document.getElementById("in-steps").value);
     if(w!==null) rec.weight=w; if(c!==null) rec.calories=c; if(st!==null) rec.steps=st;
-    var wo=entryWorkouts.filter(function(x){ return x.name || num(x.kcal)!==null; })
-      .map(function(x){ return {name:x.name||"Workout",minutes:num(x.minutes),kcal:num(x.kcal)}; });
+    var wo=entryWorkouts.filter(function(x){ return x.name || num(x.kcal)!==null; }).map(cleanWorkout);
     if(wo.length) rec.workouts=wo;
     var has=false, kk; for(kk in rec){ has=true; break; }
     if(has) S.days[entryDate]=rec; else delete S.days[entryDate];
@@ -1099,6 +1289,12 @@ document.addEventListener("click",function(ev){
     else { armed=true; render(); setTimeout(function(){ if(armed){ armed=false; if(TAB==="data") render(); } },5000); }
   }
   else if(act==="sample"){ loadSample(); }
+});
+document.addEventListener("change",function(ev){
+  var t=ev.target;
+  if(t && t.classList && t.classList.contains("wo-f") && t.getAttribute("data-f")==="category"){
+    readWorkoutInputs(); document.getElementById("wo-list").innerHTML=woList();
+  }
 });
 function loadSample(){
   var d={}, w=252, i;
