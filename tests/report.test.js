@@ -130,3 +130,26 @@ test("full backup → restore round trip is lossless (all v2 sections)", () => {
   const T = Store.mergeImport(Store.blankState(), back);
   for (const k of ["days", "events", "plan", "schedule", "categoryMap"]) assert.deepEqual(T[k], S[k], k);
 });
+
+test("review and exports include cardio measures, absolute VO2 and benchmark results", () => {
+  const S = synthetic();
+  S.measures.push({ id: "a", date: "2026-12-02", kind: "vo2", value: 40.6, source: "Apple Watch" },
+                  { id: "b", date: "2026-11-20", kind: "vo2", value: 40.1, source: "Apple Watch" },
+                  { id: "c", date: "2026-12-03", kind: "rhr", value: 61, source: "Apple Watch" },
+                  { id: "d", date: "2026-12-04", kind: "bp", value: 126, value2: 80, source: "Home cuff" });
+  S.benchmarks[1].results.push({ date: "2026-12-05", durationMin: 55, avgHr: 108, rpe: 4 });
+  const md = R.weeklyMarkdown(S, "2026-11-30", "2026-12-06");
+  assert.match(md, /Estimated VO₂ max \(Apple Watch estimate\): 40\.6 ml\/kg\/min \(2026-12-02, Apple Watch; previous 40\.1 on 2026-11-20\)/);
+  assert.match(md, /Implied absolute VO₂ \*\(est\)\*: \d\.\d\d L\/min/);
+  assert.match(md, /Resting heart rate: 61 bpm/);
+  assert.match(md, /BP 126\/80 mmHg/);
+  assert.match(md, /Neighborhood hill walk on 2026-12-05: 55 min, avg HR 108 bpm, RPE 4, HR -2 vs baseline, time -1 min vs baseline/);
+  const csv = R.measuresCsv(S, "2026-11-01", "2026-12-31");
+  assert.equal(csv.trim().split("\n").length, 6);
+  const j = JSON.parse(R.rangeJson(S, "2026-12-01", "2026-12-06", "2026-12-06"));
+  assert.equal(j.measures.length, 3);
+  assert.equal(j.benchmarks[1].results.length, 1);
+  const T = Store.mergeImport(Store.blankState(), JSON.stringify(j));
+  assert.equal(T.measures.length, 3);
+  assert.equal(T.benchmarks[1].results.length, 1);
+});

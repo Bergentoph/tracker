@@ -385,6 +385,13 @@ function viewDash(){
   out+=card("Steps \u00b7 week to date",null, big(fmt(sp.wtdAvg),"/day",
         sp.wtdAvg===null?"":(sp.wtdAvg>=sg?"good":"bad"))+'<div class="sub">goal '+fmt(sg)+'</div>');
   var xt=exTotals(cp.weekKeys), rg=goalVal("resistancePerWk"), ag=goalVal("aerobicPerWk"), mg=goalVal("aerobicMinPerWk");
+  var vS=Calc.measureSummary(S.measures,"vo2"), rS=Calc.measureSummary(S.measures,"rhr");
+  out+=card("Fitness \u00b7 latest",null,
+        '<div class="sub" style="margin-top:0">VO\u2082 MAX \u00b7 ESTIMATE</div>'+big(vS? fmt(vS.last.value,1):"\u2014","ml/kg/min")+
+        '<div class="sub">'+(vS? esc(vS.last.date)+(vS.changeFirst!==null?' \u00b7 '+signed(vS.changeFirst,1)+' since first':''):'not recorded')+
+          ' \u00b7 goal '+fmt(num(S.goals.vo2Goal),1)+'</div>'+
+        '<div class="sub">RESTING HR</div>'+big(rS? fmt(rS.last.value):"\u2014","bpm")+
+        '<div class="sub">'+(rS? esc(rS.last.date):'not recorded')+'</div>');
   out+=card("Training \u00b7 this week",null,
         '<div class="sub" style="margin-top:0">RESISTANCE</div>'+big(xt.resistance+(rg?' / '+rg:''),"sessions",vsGoal(xt.resistance,rg))+
         '<div class="sub">AEROBIC</div>'+big(xt.aerobic+(ag?' / '+ag:''),"sessions",vsGoal(xt.aerobic,ag))+
@@ -795,6 +802,133 @@ function viewReview(){
       (t.minutes?' '+t.minutes+' min':''); }).join(" \u00b7 ")+'</div>':''));
   return out;
 }
+/* ---------- Phase 5: cardiovascular fitness ---------- */
+var BM_ARMED=null;
+var MK=Calc.MEASURE_KINDS, SOURCES=["Apple Watch","Home cuff","Clinic","Tape measure","Manual","Other"];
+function newId(p){ return p+Date.now().toString(36)+Math.random().toString(36).slice(2,6); }
+function mVal(m,kind){ return kind==="bp"? fmt(m.value)+"/"+(num(m.value2)===null?"?":fmt(m.value2)) : fmt(m.value,MK[kind].dp); }
+function mdShort(k){ var d=fromKey(k); return (d.getMonth()+1)+"/"+d.getDate()+"/"+String(d.getFullYear()).slice(2); }
+function fitnessTiles(){
+  return '<div class="grid g2">'+Object.keys(MK).map(function(kind){
+    var s=Calc.measureSummary(S.measures,kind), K=MK[kind];
+    if(!s) return '<div><div class="eyebrow">'+K.label+'</div>'+big("\u2014",K.unit)+'<div class="sub">not recorded</div></div>';
+    var ch=s.changePrev, good= ch===null? "" : ((K.better==="lower"? ch<0 : ch>0)? "good" : (ch===0?"":"bad"));
+    return '<div><div class="eyebrow">'+K.label+(K.estimate?' <span style="color:var(--mute)">\u00b7 estimate</span>':'')+'</div>'+
+      big(mVal(s.last,kind),K.unit)+'<div class="sub">'+esc(s.last.date)+(s.last.source?' \u00b7 '+esc(s.last.source):'')+
+      (ch!==null? ' \u00b7 <span class="'+good+'">'+signed(ch,K.dp)+'</span> vs '+esc(s.prev.date):'')+'</div></div>';
+  }).join("")+'</div>';
+}
+function addMeasureForm(){
+  return '<div class="grid g2">'+
+    '<label class="f"><div class="eyebrow">Date</div><div class="inp"><input id="ms-date" type="date" max="'+TODAY+'" value="'+TODAY+'"></div></label>'+
+    '<label class="f"><div class="eyebrow">Measurement</div><div class="inp"><select id="ms-kind">'+
+      Object.keys(MK).map(function(k){ return '<option value="'+k+'">'+MK[k].label+' ('+MK[k].unit+')</option>'; }).join("")+'</select></div></label>'+
+    '<label class="f"><div class="eyebrow">Value (systolic for BP)</div><div class="inp"><input id="ms-val" type="number" step="0.1" inputmode="decimal"></div></label>'+
+    '<label class="f"><div class="eyebrow">Diastolic (BP only)</div><div class="inp"><input id="ms-val2" type="number" inputmode="numeric"></div></label>'+
+    '<label class="f"><div class="eyebrow">Source</div><div class="inp"><select id="ms-src">'+
+      SOURCES.map(function(x){ return '<option>'+x+'</option>'; }).join("")+'</select></div></label>'+
+    '<label class="f"><div class="eyebrow">Note</div><div class="inp"><input id="ms-note" type="text" placeholder="optional" style="font-family:var(--sans);font-size:16px"></div></label>'+
+    '</div><button class="btn" data-act="ms-add">Add measurement</button>'+
+    '<p class="fine">Weekly or monthly is plenty. Cardio recovery is the heart-rate drop one minute after a workout, as the Apple Watch reports it.</p>';
+}
+function vo2Card(){
+  var rows=Calc.vo2Rows(S.days,S.measures), g=S.goals;
+  if(!rows.length) return card("VO\u2082 max \u00b7 relative and absolute",null,
+    '<p class="fine" style="margin-top:0">Add an Apple Watch VO\u2082 max reading and this fills in. Baseline '+fmt(num(g.vo2Baseline),1)+
+    ', long-term goal '+fmt(num(g.vo2Goal),1)+' ml/kg/min.</p>');
+  var labels=rows.map(function(r){ return mdShort(r.date); });
+  var body=
+    '<div class="eyebrow">Relative \u00b7 ml/kg/min (Apple Watch estimate)</div>'+
+    chart({id:"v1",labels:labels,h:160,dp:1,ref:num(g.vo2Goal),refs:[{v:num(g.vo2Baseline),label:"baseline",color:"#94a3b8",include:true}],
+      series:[{name:"relative",data:rows.map(function(r){ return r.rel; }),color:"#0f766e",width:2.4,gap:null}]})+
+    '<div class="eyebrow" style="margin-top:14px">Implied absolute \u00b7 L/min (estimate)</div>'+
+    chart({id:"v2",labels:labels,h:140,dp:2,series:[{name:"absolute",data:rows.map(function(r){ return r.absL===null?null:+r.absL.toFixed(3); }),color:"#3730a3",width:2.4,gap:null}]})+
+    '<div class="scroll" style="margin-top:10px"><table><thead><tr>'+["Date","Relative","Weight used","Absolute","Source"].map(function(h){return '<th>'+h+'</th>';}).join("")+
+    '</tr></thead><tbody>'+rows.slice().reverse().map(function(r){
+      return '<tr><td>'+esc(r.date)+'</td><td>'+fmt(r.rel,1)+'</td><td>'+(r.weightLb===null?"\u2014":fmt(r.weightLb,1)+' lb')+'</td><td>'+
+        (r.absL===null?"\u2014":fmt(r.absL,2)+' L/min')+'</td><td>'+esc(r.source)+'</td></tr>'; }).join("")+'</tbody></table></div>'+
+    '<p class="fine">Apple Watch VO\u2082 max is an <strong>estimate</strong> from heart rate and movement, not a measured peak oxygen '+
+    'uptake. Absolute VO\u2082 = relative \u00d7 body weight (kg) \u00f7 1,000, using your 7-day average weight on that date. Losing '+
+    'weight raises relative VO\u2082 even if absolute capacity is unchanged; a rising absolute value suggests the engine itself '+
+    'improved. Both remain estimates. Dashed line: goal; dotted grey: baseline.</p>';
+  return card("VO\u2082 max \u00b7 relative and absolute",null,body);
+}
+function trendCards(){
+  var out="";
+  ["rhr","walkHr","hrv","cardioRecovery","bp","waist"].forEach(function(kind){
+    var s=Calc.measureSeries(S.measures,kind); if(s.length<2) return;
+    var labels=s.map(function(m){ return mdShort(m.date); }), ser=[{name:kind==="bp"?"systolic":"value",data:s.map(function(m){ return num(m.value); }),color:"#0f172a",width:2.2,gap:null}];
+    if(kind==="bp") ser.push({name:"diastolic",data:s.map(function(m){ return num(m.value2); }),color:"#9f1239",width:2.2,gap:null});
+    out+='<div class="eyebrow" style="margin-top:12px">'+MK[kind].label+' \u00b7 '+MK[kind].unit+'</div>'+
+      chart({id:"m-"+kind,labels:labels,h:130,dp:MK[kind].dp,series:ser});
+  });
+  return out? card("Trends",null,out) : "";
+}
+function measureTable(){
+  var list=(S.measures||[]).map(function(m,i){ return {m:m,i:i}; }).sort(function(a,b){ return a.m.date<b.m.date?1:-1; }).slice(0,40);
+  if(!list.length) return "";
+  return card("All measurements",null,'<div class="scroll"><table><thead><tr>'+["Date","Measure","Value","Source",""].map(function(h){return '<th>'+h+'</th>';}).join("")+
+    '</tr></thead><tbody>'+list.map(function(o){ var m=o.m, K=MK[m.kind]||{label:m.kind,unit:"",dp:1};
+      return '<tr><td>'+esc(m.date)+'</td><td style="white-space:normal;text-align:left">'+esc(K.label)+(m.note?'<div class="fine">'+esc(m.note)+'</div>':'')+
+        '</td><td>'+(MK[m.kind]?mVal(m,m.kind):esc(m.value))+' '+esc(K.unit)+'</td><td>'+esc(m.source||"")+
+        '</td><td><button class="x" data-act="ms-del" data-v="'+o.i+'">\u00d7</button></td></tr>'; }).join("")+'</tbody></table></div>');
+}
+function protocolText(b){
+  var P=b.protocol||{}, bits=[];
+  if(num(P.warmupMin)) bits.push(fmt(P.warmupMin)+"-min warm-up");
+  if(num(P.speedMph)) bits.push(fmt(P.speedMph,1)+" mph");
+  if(num(P.inclinePct)!==null && P.inclinePct!=="") bits.push(fmt(P.inclinePct,1)+"% incline");
+  if(num(P.durationMin)) bits.push(fmt(P.durationMin)+" min");
+  if(num(P.distanceMi)) bits.push(fmt(P.distanceMi,2)+" mi");
+  if(num(P.elevFt)) bits.push(fmt(P.elevFt)+" ft gain");
+  return bits.join(" \u00b7 ")+(P.outcome?'<div class="fine">Outcome: '+esc(P.outcome)+'</div>':'');
+}
+function benchmarkCards(){
+  return (S.benchmarks||[]).map(function(b,bi){
+    var rows=Calc.benchmarkRows(b), route=b.type==="route";
+    var base=b.baseline? '<tr><td>baseline</td><td>'+fmt(b.baseline.durationMin)+'</td><td>'+fmt(b.baseline.avgHr)+'</td><td>\u2014</td>'+
+      (route?'<td>'+(num(b.protocol.distanceMi)&&num(b.baseline.durationMin)? fmt(b.protocol.distanceMi/(b.baseline.durationMin/60),2):"\u2014")+'</td>':'')+'<td></td><td></td></tr>' : '';
+    var tbl='<div class="scroll"><table><thead><tr>'+["Date","Min","Avg HR","RPE"].concat(route?["mph"]:[]).concat(["\u0394 HR","\u0394 time",""])
+      .map(function(h){return '<th>'+h+'</th>';}).join("")+'</tr></thead><tbody>'+base+
+      rows.slice().reverse().map(function(r){
+        var ri=(b.results||[]).findIndex(function(x){ return x.date===r.date && num(x.avgHr)===r.avgHr && num(x.durationMin)===r.durationMin; });
+        return '<tr><td>'+esc(r.date)+(r.notes?'<div class="fine" style="white-space:normal">'+esc(r.notes)+'</div>':'')+'</td><td>'+fmt(r.durationMin)+'</td><td>'+fmt(r.avgHr)+'</td><td>'+fmt(r.rpe)+'</td>'+
+          (route?'<td>'+fmt(r.mph,2)+'</td>':'')+
+          '<td class="'+(r.dHrRef===null?"":(r.dHrRef<0?"good":r.dHrRef>0?"bad":""))+'">'+signed(r.dHrRef,0)+'</td>'+
+          '<td class="'+(r.dDurRef===null?"":(r.dDurRef<0?"good":r.dDurRef>0?"bad":""))+'">'+signed(r.dDurRef,0)+'</td>'+
+          '<td><button class="x" data-act="bm-rdel" data-v="'+bi+':'+ri+'">\u00d7</button></td></tr>'; }).join("")+
+      '</tbody></table></div>';
+    var form='<div class="grid g2" style="margin-top:12px">'+
+      '<label class="f"><div class="eyebrow">Date</div><div class="inp"><input id="bm-date-'+bi+'" type="date" max="'+TODAY+'" value="'+TODAY+'"></div></label>'+
+      '<label class="f"><div class="eyebrow">'+(route?"Time":"Duration")+'</div><div class="inp"><input id="bm-dur-'+bi+'" type="number" step="0.1" inputmode="decimal" value="'+
+        (route?"":esc(b.protocol.durationMin||""))+'"><span class="u2">min</span></div></label>'+
+      '<label class="f"><div class="eyebrow">'+(route?"Avg heart rate":"Avg HR, final 10 min")+'</div><div class="inp"><input id="bm-hr-'+bi+'" type="number" inputmode="numeric"><span class="u2">bpm</span></div></label>'+
+      '<label class="f"><div class="eyebrow">Effort (1\u201310)</div><div class="inp"><input id="bm-rpe-'+bi+'" type="number" min="1" max="10" inputmode="numeric"></div></label>'+
+      '</div><label class="f"><div class="eyebrow">Notes</div><div class="inp"><input id="bm-note-'+bi+'" type="text" placeholder="conditions, temperature, sleep\u2026" style="font-family:var(--sans);font-size:16px"></div></label>'+
+      '<button class="btn ghost" data-act="bm-radd" data-v="'+bi+'">Add result</button>'+
+      (rows.length? '' : ' <button class="btn ghost" data-act="bm-del" data-v="'+bi+'" style="color:var(--bad)">'+(BM_ARMED===bi?"Tap again to delete":"Delete benchmark")+'</button>');
+    return card("Benchmark \u00b7 "+esc(b.name),null,'<div class="sub" style="margin-top:0">'+protocolText(b)+'</div>'+
+      (rows.length||b.baseline? '<div style="margin-top:10px">'+tbl+'</div>' : '<p class="fine">No results yet.</p>')+form+
+      '<p class="fine">\u0394 is change vs '+(b.baseline?'the baseline':'the first result')+'; lower heart rate at the same workload, or a faster '+
+      'time at a similar heart rate, suggests improved fitness. Compare like with like (time of day, heat, sleep).</p>');
+  }).join("");
+}
+function newBenchmarkCard(){
+  return card("New benchmark",null,'<div class="grid g2">'+
+    '<label class="f"><div class="eyebrow">Name</div><div class="inp"><input id="nb-name" type="text" style="font-family:var(--sans);font-size:16px"></div></label>'+
+    '<label class="f"><div class="eyebrow">Type</div><div class="inp"><select id="nb-type"><option value="workload">Fixed workload (compare heart rate)</option>'+
+      '<option value="route">Fixed route (compare time and heart rate)</option></select></div></label>'+
+    [["nb-speed","Speed","mph"],["nb-incline","Incline","%"],["nb-dur","Duration","min"],["nb-warm","Warm-up","min"],["nb-dist","Distance","mi"],["nb-elev","Elevation gain","ft"]]
+      .map(function(x){ return '<label class="f"><div class="eyebrow">'+x[1]+'</div><div class="inp"><input id="'+x[0]+'" type="number" step="0.01" inputmode="decimal"><span class="u2">'+x[2]+'</span></div></label>'; }).join("")+
+    '</div><label class="f"><div class="eyebrow">Outcome to record</div><div class="inp"><input id="nb-out" type="text" placeholder="e.g. average HR, final 10 minutes" style="font-family:var(--sans);font-size:16px"></div></label>'+
+    '<button class="btn ghost" data-act="bm-new">Add benchmark</button>'+
+    '<p class="fine">Benchmarks are for tracking a standard, repeatable submaximal effort over time \u2014 not maximal testing.</p>');
+}
+function viewFitness(){
+  return card("Latest measurements",null,fitnessTiles())+card("Add a measurement",null,addMeasureForm())+
+    vo2Card()+trendCards()+measureTable()+benchmarkCards()+newBenchmarkCard()+
+    '<p class="fine">For personal tracking only \u2014 not diagnosis or exercise clearance.</p>';
+}
 function viewIntake(){
   var p=calPace(), s=seriesFor(RANGE), left=0;
   p.weekKeys.slice(p.idx).forEach(function(k){ if(p.targets[k]!==null) left+=p.targets[k]; });
@@ -993,9 +1127,13 @@ function viewData(){
     '</div><p class="fine">Daily steps are in the goals above. Session and minute goals drive the Workouts tab and Dashboard; '+
     'workout calories are kept as a secondary number.</p>');
 
-  out+=card("Body & starting point",null,
+  out+=card("Body, fitness & event",null,
     '<div class="grid g2">'+
     gf("heightIn","Height","in","0.5")+gf("startWeight","Starting weight","lb","0.1")+
+    gf("vo2Baseline","Baseline VO\u2082 max (estimate)","ml/kg/min","0.1")+gf("vo2Goal","VO\u2082 max goal","ml/kg/min","0.1")+
+    '<label class="f"><div class="eyebrow">Target event</div><div class="inp"><input id="g-eventName" type="text" value="'+esc(S.goals.eventName||"")+'" style="font-family:var(--sans);font-size:16px"></div></label>'+
+    '<label class="f"><div class="eyebrow">Event date</div><div class="inp"><input id="g-eventDate" type="date" value="'+esc(S.goals.eventDate||"")+'"></div></label>'+
+    gf("eventDistanceMi","Event distance","mi","0.01")+
     '<label class="f"><div class="eyebrow">Start date</div><div class="inp">'+
       '<input id="g-startDate" type="date" value="'+esc(S.goals.startDate)+'"></div></label>'+
     '</div>');
@@ -1095,8 +1233,8 @@ function gf(key,label,unit,step){
 }
 
 /* ================= render ================= */
-var TABS=[["checkin","Check in"],["dash","Dashboard"],["review","Review"],["plan","Plan"],["weight","Weight"],["intake","Intake"],
-          ["steps","Steps"],["workouts","Workouts"],["data","Data"]];
+var TABS=[["checkin","Check in"],["dash","Dashboard"],["review","Review"],["plan","Plan"],["workouts","Workouts"],["fitness","Fitness"],
+          ["weight","Weight"],["intake","Intake"],["steps","Steps"],["data","Data"]];
 function renderBanners(){
   var h="";
   if(!storageOK) h+='<div class="banner red">This browser is blocking local storage, so nothing will be saved. '+
@@ -1119,7 +1257,7 @@ function render(keepScroll){
   document.getElementById("since-label").textContent = a.length? "since "+a[0] : "no entries yet";
   document.getElementById("tabs").innerHTML = TABS.map(function(t){
     return '<button data-act="tab" data-v="'+t[0]+'" class="'+(TAB===t[0]?"on":"")+'">'+t[1]+'</button>'; }).join("");
-  var v = TAB==="checkin"?viewCheckin(): TAB==="dash"?viewDash(): TAB==="plan"?viewPlan(): TAB==="review"?viewReview(): TAB==="weight"?viewWeight():
+  var v = TAB==="checkin"?viewCheckin(): TAB==="dash"?viewDash(): TAB==="plan"?viewPlan(): TAB==="review"?viewReview(): TAB==="fitness"?viewFitness(): TAB==="weight"?viewWeight():
           TAB==="intake"?viewIntake(): TAB==="steps"?viewSteps(): TAB==="workouts"?viewWorkouts(): viewData();
   document.getElementById("app").innerHTML=v;
   renderBanners();
@@ -1132,7 +1270,7 @@ function wireInputs(){
   if(de) de.addEventListener("change",function(){ entryDate=this.value||TODAY; loadEntry(); render(); });
   ["calories","steps","burn","lossRate","weightTarget","heightIn","startWeight","maintenanceKcal","maintenanceOverride",
    "kcalPerLb","tdeeMinDays","tdeeMinCoverage","tdeeMinWeighInRate","tdeeMaxGap","projDropPerLb",
-   "resistancePerWk","aerobicPerWk","aerobicMinPerWk","vigorousMinPerWk","proteinG"].forEach(function(k){
+   "resistancePerWk","aerobicPerWk","aerobicMinPerWk","vigorousMinPerWk","proteinG","vo2Baseline","vo2Goal","eventDistanceMi"].forEach(function(k){
     var el=document.getElementById("g-"+k);
     if(el) el.addEventListener("change",function(){
       var v=num(this.value);
@@ -1176,6 +1314,8 @@ function wireInputs(){
   if(pa) pa.addEventListener("change",function(){ S.goals.projAdjust=this.checked; saveState("Saved"); render(true); });
   var pw=document.getElementById("g-tdeePreferredWindow");
   if(pw) pw.addEventListener("change",function(){ S.goals.tdeePreferredWindow=+this.value; saveState("Saved"); });
+  ["eventName","eventDate"].forEach(function(k){ var el=document.getElementById("g-"+k);
+    if(el) el.addEventListener("change",function(){ S.goals[k]=this.value.trim(); saveState("Saved"); }); });
   var sd=document.getElementById("g-startDate");
   if(sd) sd.addEventListener("change",function(){ S.goals.startDate=this.value||DEFAULTS.startDate; saveState("Saved"); });
   var fi=document.getElementById("file-in");
@@ -1316,6 +1456,41 @@ document.addEventListener("click",function(ev){
   }
   else if(act==="ev-del"){ S.events.splice(+v,1); saveState("Removed"); render(); }
   else if(act==="edit"){ entryDate=v; loadEntry(); TAB="checkin"; render(); }
+  else if(act==="ms-add"){
+    var mk2=document.getElementById("ms-kind").value, mv=num(document.getElementById("ms-val").value), mv2=num(document.getElementById("ms-val2").value);
+    var md=document.getElementById("ms-date").value||TODAY;
+    if(mv===null){ toast("Enter a value"); return; }
+    if(mk2==="bp" && mv2===null){ toast("Enter the diastolic too"); return; }
+    var mrec={ id:newId("m"), date:md, kind:mk2, value:mv, unit:Calc.MEASURE_KINDS[mk2].unit,
+               source:document.getElementById("ms-src").value };
+    if(mk2==="bp") mrec.value2=mv2;
+    var mn=document.getElementById("ms-note").value.trim(); if(mn) mrec.note=mn;
+    S.measures.push(mrec); saveState("Measurement added"); render(true);
+  }
+  else if(act==="ms-del"){ S.measures.splice(+v,1); saveState("Removed"); render(true); }
+  else if(act==="bm-radd"){
+    var bi=+v, bm=S.benchmarks[bi];
+    var rr={ date:document.getElementById("bm-date-"+bi).value||TODAY, durationMin:num(document.getElementById("bm-dur-"+bi).value),
+             avgHr:num(document.getElementById("bm-hr-"+bi).value), rpe:num(document.getElementById("bm-rpe-"+bi).value),
+             notes:document.getElementById("bm-note-"+bi).value.trim() };
+    if(rr.avgHr===null && rr.durationMin===null){ toast("Enter time or heart rate"); return; }
+    if(rr.rpe===null) delete rr.rpe; if(!rr.notes) delete rr.notes;
+    bm.results.push(rr); saveState("Result added"); render(true);
+  }
+  else if(act==="bm-rdel"){ var bp2=v.split(":"); if(+bp2[1]>=0){ S.benchmarks[+bp2[0]].results.splice(+bp2[1],1); saveState("Removed"); render(true); } }
+  else if(act==="bm-del"){
+    if(BM_ARMED!==+v){ BM_ARMED=+v; render(true); setTimeout(function(){ if(BM_ARMED!==null){ BM_ARMED=null; if(TAB==="fitness") render(true); } },5000); return; }
+    BM_ARMED=null;
+    if(!S.benchmarks[+v].results.length){ S.benchmarks.splice(+v,1); saveState("Removed"); render(true); } }
+  else if(act==="bm-new"){
+    var nbn=document.getElementById("nb-name").value.trim(); if(!nbn){ toast("Give it a name"); return; }
+    var P={}, pv;
+    [["nb-speed","speedMph"],["nb-incline","inclinePct"],["nb-dur","durationMin"],["nb-warm","warmupMin"],["nb-dist","distanceMi"],["nb-elev","elevFt"]]
+      .forEach(function(x){ pv=num(document.getElementById(x[0]).value); if(pv!==null) P[x[1]]=pv; });
+    var no=document.getElementById("nb-out").value.trim(); if(no) P.outcome=no;
+    S.benchmarks.push({ id:newId("bm"), name:nbn, type:document.getElementById("nb-type").value, protocol:P, baseline:null, results:[] });
+    saveState("Benchmark added"); render(true);
+  }
   else if(act==="rv-wk"){ REVIEW_WEEK = +v===0 ? 0 : Math.min(0,REVIEW_WEEK+(+v)); render(true); }
   else if(act==="rv-copy"){ copyText(reviewMarkdown(),"Copied \u2014 paste it into your AI chat"); }
   else if(act==="rv-show"){ REVIEW_SHOW=!REVIEW_SHOW; render(true); }

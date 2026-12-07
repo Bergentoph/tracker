@@ -12,7 +12,7 @@ import json, os, sys, glob, tempfile
 from playwright.sync_api import sync_playwright
 sys.path.insert(0, os.path.dirname(__file__))
 from ui_equivalence import serve, merged, ROOT, FIXED_NOW
-TABS = ["checkin", "dash", "review", "plan", "workouts", "weight", "intake", "steps", "data"]
+TABS = ["checkin", "dash", "review", "plan", "workouts", "fitness", "weight", "intake", "steps", "data"]
 
 SHOTS = os.environ.get("SHOTS", os.path.join(tempfile.gettempdir(), "flowsheet-shots"))
 
@@ -44,6 +44,17 @@ def run(browser, url, name, state):
     for t in TABS:
         page.click(f'#tabs button[data-v="{t}"]')
         page.screenshot(path=os.path.join(SHOTS, f"{name}-p1-{t}.png"), full_page=True)
+    # fitness: measurements and a benchmark result
+    page.click('#tabs button[data-v="fitness"]')
+    for kind, val, val2 in [("vo2", "40.6", None), ("rhr", "62", None), ("bp", "126", "80")]:
+        page.fill("#ms-date", "2026-12-05"); page.select_option("#ms-kind", kind); page.fill("#ms-val", val)
+        if val2: page.fill("#ms-val2", val2)
+        page.click('button[data-act="ms-add"]')
+    page.fill("#ms-date", "2026-11-20"); page.select_option("#ms-kind", "vo2"); page.fill("#ms-val", "40.1"); page.click('button[data-act="ms-add"]')
+    page.fill("#bm-date-1", "2026-12-05"); page.fill("#bm-dur-1", "55"); page.fill("#bm-hr-1", "108"); page.fill("#bm-rpe-1", "4")
+    page.click('button[data-act="bm-radd"][data-v="1"]')
+    page.screenshot(path=os.path.join(SHOTS, f"{name}-p5-fitness.png"), full_page=True)
+    check("4.8" in page.text_content("#app") or "4.9" in page.text_content("#app"), "absolute VO2 shown (~4.8-4.9 L/min)", fails)
     # weekly review: copy for AI
     page.click('#tabs button[data-v="review"]')
     page.click('button[data-act="rv-copy"]')
@@ -52,6 +63,8 @@ def run(browser, url, name, state):
     check(clip.startswith("# Weekly Health Review") and "## Upcoming week" in clip and "NaN" not in clip and "undefined" not in clip,
           "Copy Weekly Review puts the Markdown on the clipboard", fails)
     open(os.path.join(SHOTS, f"{name}-weekly-review.md"), "w").write(clip)
+    check("Estimated VO₂ max (Apple Watch estimate): 40.6" in clip and "Implied absolute VO₂" in clip and "BP 126/80" in clip
+          and "Neighborhood hill walk on 2026-12-05" in clip, "review includes cardio measures and benchmark", fails)
     page.screenshot(path=os.path.join(SHOTS, f"{name}-p4-review.png"), full_page=True)
     # exports
     page.click('#tabs button[data-v="data"]')
@@ -113,6 +126,8 @@ def run(browser, url, name, state):
     check(len(S["schedule"]["template"]["0"]) == 2, "template item added", fails)
     if name == "real": check(S["categoryMap"].get("cycle") == "cycle_out", "name-level category saved", fails)
     check(S["days"]["2026-12-06"].get("protein") == 175, "protein saved", fails)
+    check(len(S.get("measures", [])) == 4 and any(m["kind"] == "bp" and m.get("value2") == 80 for m in S["measures"]), "measurements saved", fails)
+    check(S["benchmarks"][1]["results"] == [{"date": "2026-12-05", "durationMin": 55, "avgHr": 108, "rpe": 4}], "benchmark result saved", fails)
     if state: check(S["days"]["2026-12-06"].get("recovery") == {"energy": 4}, "fields not on the form survive re-saving a day", fails)
     # full backup -> restore into a fresh browser profile
     page.click('#tabs button[data-v="data"]')
@@ -123,7 +138,7 @@ def run(browser, url, name, state):
     p2 = ctx2.new_page(); p2.clock.set_fixed_time(FIXED_NOW); p2.goto(url); p2.wait_for_selector("#tabs button")
     p2.click('#tabs button[data-v="data"]'); p2.set_input_files("#file-in", bpath); p2.wait_for_timeout(400)
     S2 = json.loads(p2.evaluate("()=>localStorage.getItem('dailyCheckin.v1')"))
-    for k in ["days", "events", "plan", "schedule", "categoryMap"]:
+    for k in ["days", "events", "plan", "schedule", "categoryMap", "measures", "benchmarks"]:
         check(S2.get(k) == S.get(k), f"backup round trip: {k} identical", fails)
     ctx2.close()
     check(any(e.get("label") == "test period" and e.get("excludeFromTdee") for e in S.get("events", [])), "left-out period saved and survives reload", fails)

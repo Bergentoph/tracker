@@ -189,3 +189,21 @@ test("workouts with new optional fields survive save/reload and restore", () => 
   const T = Store.mergeImport(Store.blankState(), Store.backupText(S));
   assert.deepEqual(T.days, S.days);
 });
+
+/* ================= Phase 5 ================= */
+test("measures and benchmarks: seeded, saved, merged on restore without duplicates", () => {
+  const S = Store.parseStored(read("synthetic-backup-a.json"));
+  assert.deepEqual(S.measures, []);
+  assert.equal(S.benchmarks.length, 2);
+  assert.equal(S.goals.vo2Baseline, 40.6);
+  S.measures.push({ id: "m1", date: "2026-12-05", kind: "vo2", value: 40.6, source: "Apple Watch" },
+                  { id: "m2", date: "2026-12-05", kind: "bp", value: 128, value2: 82, source: "Home cuff" });
+  S.benchmarks[1].results.push({ date: "2026-12-12", durationMin: 55, avgHr: 108 });
+  assert.deepEqual(Store.parseStored(Store.serialize(S)), S);
+  const T = Store.blankState();
+  T.measures.push({ id: "m1", date: "2026-12-05", kind: "vo2", value: 40.6 });
+  Store.mergeImport(T, Store.serialize(S)); Store.mergeImport(T, Store.serialize(S));
+  assert.equal(T.measures.length, 2);
+  assert.equal(T.benchmarks.length, 2);
+  assert.equal(T.benchmarks[1].results.length, 1);
+});

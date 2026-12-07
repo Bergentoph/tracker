@@ -434,3 +434,40 @@ test("plannedTraining: default template, auto 'logged', explicit statuses, moves
   assert.equal(thu[1].status, "logged");
   assert.equal(C.plannedTraining(sch, {}, {}, "2026-12-09", "2026-12-11")[0].note, "call night");
 });
+
+/* ================= Phase 5 ================= */
+test("absolute VO2 = relative × kg / 1000 (40.6 at 264 lb ≈ 4.86 L/min)", () => {
+  near(C.vo2Absolute(40.6, 264), 40.6 * (264 / 2.20462) / 1000, 1e-12);
+  near(C.vo2Absolute(40.6, 264), 4.862, 0.001);
+  assert.equal(C.vo2Absolute(40.6, null), null);
+  // same absolute capacity, lighter body → higher relative VO2
+  near(4.862 / (235 / 2.20462) * 1000, 45.6, 0.1);
+});
+
+test("vo2Rows uses the 7-day average weight ending on the measurement date", () => {
+  const days = { "2026-12-01": { weight: 266 }, "2026-12-03": { weight: 264 }, "2026-12-20": { weight: 250 } };
+  const r = C.vo2Rows(days, [{ date: "2026-12-04", kind: "vo2", value: 40.6 }]);
+  assert.equal(r[0].weightLb, 265);
+  near(r[0].absL, C.vo2Absolute(40.6, 265));
+});
+
+test("measureSummary: latest, previous, first and changes; ignores other kinds and blanks", () => {
+  const m = [{ date: "2026-12-01", kind: "rhr", value: 62 }, { date: "2026-11-01", kind: "rhr", value: 66 },
+             { date: "2026-12-05", kind: "rhr", value: 60 }, { date: "2026-12-06", kind: "vo2", value: 41 },
+             { date: "2026-12-07", kind: "rhr", value: "" }];
+  const s = C.measureSummary(m, "rhr");
+  assert.equal(s.n, 3); assert.equal(s.last.value, 60); assert.equal(s.changePrev, -2); assert.equal(s.changeFirst, -6);
+  assert.equal(C.measureSummary(m, "hrv"), null);
+});
+
+test("benchmarks: hill walk compares to its baseline; speed derived; treadmill compares HR to first result", () => {
+  const [tm, hill] = C.defaultBenchmarks();
+  assert.equal(tm.protocol.speedMph, 3.5); assert.equal(hill.protocol.distanceMi, 3.54);
+  hill.results.push({ date: "2027-01-10", durationMin: 54, avgHr: 106, rpe: 4 });
+  const h = C.benchmarkRows(hill)[0];
+  assert.equal(h.dDurRef, -2); assert.equal(h.dHrRef, -4); near(h.mph, 3.54 / (54 / 60));
+  tm.results.push({ date: "2027-01-12", avgHr: 118 }, { date: "2027-01-05", avgHr: 121, rpe: 3 });
+  const t = C.benchmarkRows(tm);
+  assert.deepEqual(t.map((r) => r.date), ["2027-01-05", "2027-01-12"]);
+  assert.equal(t[1].dHrRef, -3); assert.equal(t[1].dHrPrev, -3); assert.equal(t[1].dDurRef, null);
+});
