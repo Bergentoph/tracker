@@ -1196,7 +1196,7 @@ function viewData(){
     '<div class="grid g2"><label class="f"><div class="eyebrow">From</div><div class="inp"><input id="x-from" type="date" value="'+esc(first)+'"></div></label>'+
     '<label class="f"><div class="eyebrow">To</div><div class="inp"><input id="x-to" type="date" value="'+esc(TODAY)+'"></div></label></div>'+
     '<div style="display:flex;flex-wrap:wrap;gap:6px">'+
-    [["x-range","Date range (JSON)"],["x-daily","Daily (CSV)"],["x-workouts","Workouts (CSV)"],["x-weekly","Weekly (CSV)"],["x-md","This week (Markdown)"]]
+    [["x-range","Date range (JSON)"],["x-daily","Daily (CSV)"],["x-workouts","Workouts (CSV)"],["x-weekly","Weekly (CSV)"],["x-measures","Measurements (CSV)"],["x-md","This week (Markdown)"]]
       .map(function(b){ return '<button class="btn ghost" data-act="'+b[0]+'" style="padding:11px 12px">'+b[1]+'</button>'; }).join("")+'</div>'+
     '<p class="fine">CSV columns starting <code>calc_</code> are calculated by the app; the rest are what you entered. A date-range '+
     'JSON can be restored like a backup (it brings back those days only). Only the full backup counts as your last backup.</p>';
@@ -1503,6 +1503,7 @@ document.addEventListener("click",function(ev){
     else if(act==="x-daily") exportBuf={name:"flowsheet-daily-"+tag+".csv",body:Report.dailyCsv(S,xf,xt,TODAY),type:"text/csv"};
     else if(act==="x-workouts") exportBuf={name:"flowsheet-workouts-"+tag+".csv",body:Report.workoutsCsv(S,xf,xt),type:"text/csv"};
     else if(act==="x-weekly") exportBuf={name:"flowsheet-weekly-"+tag+".csv",body:Report.weeklyCsv(S,xf,xt,TODAY),type:"text/csv"};
+    else if(act==="x-measures") exportBuf={name:"flowsheet-measurements-"+tag+".csv",body:Report.measuresCsv(S,xf,xt),type:"text/csv"};
     else if(act==="x-md"){ REVIEW_WEEK=0; exportBuf={name:"weekly-review-"+reviewStart()+".md",body:reviewMarkdown(),type:"text/markdown"}; }
     render();
   }

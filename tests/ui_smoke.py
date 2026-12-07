@@ -68,7 +68,7 @@ def run(browser, url, name, state):
     page.screenshot(path=os.path.join(SHOTS, f"{name}-p4-review.png"), full_page=True)
     # exports
     page.click('#tabs button[data-v="data"]')
-    for act, head in [("x-daily", "date,weight_lb"), ("x-workouts", "date,name,category"), ("x-weekly", "week_start,week_end"),
+    for act, head in [("x-daily", "date,weight_lb"), ("x-workouts", "date,name,category"), ("x-weekly", "week_start,week_end"), ("x-measures", "date,measure,value"),
                       ("x-range", '"schemaVersion": 2'), ("x-md", "# Weekly Health Review")]:
         page.click(f'button[data-act="{act}"]')
         check(head in page.input_value("#exp-text"), f"export {act} produced", fails)
