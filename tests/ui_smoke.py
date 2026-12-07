@@ -13,6 +13,11 @@ from playwright.sync_api import sync_playwright
 sys.path.insert(0, os.path.dirname(__file__))
 from ui_equivalence import serve, merged, ROOT, FIXED_NOW
 TABS = ["checkin", "dash", "review", "plan", "workouts", "fitness", "weight", "intake", "steps", "data"]
+LAYOUT_JS = """()=>{const W=document.documentElement.clientWidth, small=[], over=[];
+  document.querySelectorAll('input,select,textarea').forEach(e=>{ if(e.type==='checkbox'||e.type==='file') return;
+    if(parseFloat(getComputedStyle(e).fontSize)<16) small.push(e.id||e.className); });
+  document.querySelectorAll('#app *').forEach(e=>{const r=e.getBoundingClientRect(); if(r.right>W+1 && !e.closest('.scroll')) over.push(e.tagName+'.'+e.className)});
+  return {wide:document.documentElement.scrollWidth>W, small:small.slice(0,5), over:over.slice(0,3)}}"""
 
 SHOTS = os.environ.get("SHOTS", os.path.join(tempfile.gettempdir(), "flowsheet-shots"))
 
@@ -33,7 +38,7 @@ def run(browser, url, name, state):
     page.clock.set_fixed_time(FIXED_NOW)
     state = json.loads(json.dumps(state))
     if state is not None:   # a field this version's form doesn't show must survive re-saving that day
-        state["days"].setdefault("2026-12-06", {})["recovery"] = {"energy": 4}
+        state["days"].setdefault("2026-12-06", {})["futureField"] = {"x": 1}
     raw = json.dumps(state)
     page.add_init_script("if(!sessionStorage.getItem('seeded')){localStorage.setItem('dailyCheckin.v1',%s);"
                          "sessionStorage.setItem('seeded','1');}" % json.dumps(raw))
@@ -44,6 +49,8 @@ def run(browser, url, name, state):
     for t in TABS:
         page.click(f'#tabs button[data-v="{t}"]')
         page.screenshot(path=os.path.join(SHOTS, f"{name}-p1-{t}.png"), full_page=True)
+        lay = page.evaluate(LAYOUT_JS)
+        check(not lay["wide"] and not lay["small"] and not lay["over"], f"{t}: fits a 390px phone, no zoom-triggering fields {lay if (lay['wide'] or lay['small'] or lay['over']) else ''}", fails)
     # fitness: measurements and a benchmark result
     page.click('#tabs button[data-v="fitness"]')
     for kind, val, val2 in [("vo2", "40.6", None), ("rhr", "62", None), ("bp", "126", "80")]:
@@ -95,6 +102,10 @@ def run(browser, url, name, state):
     # save a day with a workout that has no kcal
     page.click('#tabs button[data-v="checkin"]')
     page.fill("#in-weight", "263.8"); page.fill("#in-cal", "2050"); page.fill("#in-protein", "175")
+    if not page.evaluate("()=>document.querySelector('details.more').open"): page.click("details.more summary")
+    page.fill("#in-carbs", "180"); page.fill("#in-fiber", "32")
+    page.select_option("#rc-energy", "4"); page.fill("#rc-sleep", "7.25"); page.select_option("#rc-foot", "2")
+    page.fill("#in-notes", "Left heel sore after walk")
     page.fill("#d-name", "Walk"); page.fill("#d-min", "30")
     page.click('button[data-act="wo-add"]')
     page.fill("#d-name", "Easy jog"); page.fill("#d-min", "25")
@@ -126,9 +137,18 @@ def run(browser, url, name, state):
     check(len(S["schedule"]["template"]["0"]) == 2, "template item added", fails)
     if name == "real": check(S["categoryMap"].get("cycle") == "cycle_out", "name-level category saved", fails)
     check(S["days"]["2026-12-06"].get("protein") == 175, "protein saved", fails)
+    d6 = S["days"]["2026-12-06"]
+    check(d6.get("carbs") == 180 and d6.get("fiber") == 32 and "fat" not in d6, "macros saved (blank fat left out)", fails)
+    check(d6.get("recovery", {}) == {"energy": 4, "sleepH": 7.25, "foot": 2}, "recovery saved", fails)
+    check(d6.get("notes") == "Left heel sore after walk", "day notes saved", fails)
+    page.click('#tabs button[data-v="weight"]')
+    check(page.query_selector('#app svg rect[fill="#fde68a"]') is not None, "marked period shaded on the weight chart", fails)
+    page.click('#tabs button[data-v="fitness"]')
+    check("Running & endurance progression" in page.text_content("#app") and "Crazylegs" in page.text_content("#app"), "endurance card shown", fails)
+    page.screenshot(path=os.path.join(SHOTS, f"{name}-p6-fitness.png"), full_page=True)
     check(len(S.get("measures", [])) == 4 and any(m["kind"] == "bp" and m.get("value2") == 80 for m in S["measures"]), "measurements saved", fails)
     check(S["benchmarks"][1]["results"] == [{"date": "2026-12-05", "durationMin": 55, "avgHr": 108, "rpe": 4}], "benchmark result saved", fails)
-    if state: check(S["days"]["2026-12-06"].get("recovery") == {"energy": 4}, "fields not on the form survive re-saving a day", fails)
+    if state: check(S["days"]["2026-12-06"].get("futureField") == {"x": 1}, "fields not on the form survive re-saving a day", fails)
     # full backup -> restore into a fresh browser profile
     page.click('#tabs button[data-v="data"]')
     page.click('button[data-act="exp-json"]')

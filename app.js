@@ -118,6 +118,12 @@ function chart(cfg){
     out+='<text x="'+(L-6)+'" y="'+(gy+4).toFixed(1)+'" text-anchor="end" font-family="'+
          'ui-monospace,monospace" font-size="11" fill="#94a3b8">'+fmt(gv, (max-min)<12?1:0)+'</text>';
   }
+  /* shaded marked periods (procedures, illness, travel...) */
+  (cfg.bands||[]).forEach(function(bd){
+    var step2=n>1? (W-L-R)/(n-1) : 0, x0=Math.max(L,X(bd.from)-step2/2), x1=Math.min(W-R,X(bd.to)+step2/2);
+    out+='<rect x="'+x0.toFixed(1)+'" y="'+T+'" width="'+Math.max(2,x1-x0).toFixed(1)+'" height="'+(H-T-B)+'" fill="#fde68a" fill-opacity=".45"/>'+
+      '<text x="'+(x0+2).toFixed(1)+'" y="'+(T+10)+'" font-family="ui-monospace,monospace" font-size="9.5" fill="#92400e">'+esc(String(bd.label).slice(0,22))+'</text>';
+  });
   /* x labels */
   var step=Math.max(1,Math.round(n/5));
   for(i=0;i<n;i+=step)
@@ -319,6 +325,7 @@ function viewCheckin(){
       '<input id="in-steps" type="number" inputmode="numeric" value="'+esc(rec.steps===undefined?"":rec.steps)+'"><span class="u2">steps</span></div></label>'+
     '<label class="f"><div class="eyebrow">Protein <span style="color:var(--mute)">\u00b7 optional</span></div><div class="inp">'+
       '<input id="in-protein" type="number" inputmode="numeric" value="'+esc(rec.protein===undefined?"":rec.protein)+'"><span class="u2">g</span></div></label>'+
+    moreSection(rec)+
     '<div class="eyebrow" style="margin:18px 0 7px">Workouts</div><div id="wo-list">'+woList()+'</div>'+
     '<div class="row"><input class="nm" id="d-name" placeholder="Add a workout">'+
       '<input class="sm" id="d-min" type="number" inputmode="numeric" placeholder="min">'+
@@ -330,11 +337,34 @@ function viewCheckin(){
       (entryDate===TODAY?"today":esc(entryDate))+'</button></div>';
 
   var dateCtl='<input type="date" id="entry-date" value="'+esc(entryDate)+'" max="'+TODAY+
-              '" style="font-family:var(--mono);font-size:13px;border:1px solid var(--line);padding:7px">';
+              '" style="font-family:var(--mono);font-size:16px;border:1px solid var(--line);padding:7px;min-height:40px">';
   return card("Today's number",null,top)+card("Log a day",dateCtl,form);
 }
 var WO_FIELDS=[["distanceMi","Distance","mi","0.01"],["avgHr","Avg HR","bpm","1"],["maxHr","Max HR","bpm","1"],
-                 ["paceMinMi","Avg pace","min/mi","text"],["elevFt","Elevation gain","ft","1"]];
+                 ["paceMinMi","Avg pace","min/mi","text"],["elevFt","Elevation gain","ft","1"],["contRunMin","Longest continuous running","min","1"]];
+/* Optional extras on check-in: other macros, recovery and symptoms, notes. Collapsed unless the day has some. */
+function scaleSel(id,lo,hi,val,lowTxt,highTxt){
+  var o='<option value="">\u2014</option>', i;
+  for(i=lo;i<=hi;i++) o+='<option value="'+i+'"'+(num(val)===i?" selected":"")+'>'+i+(i===lo&&lowTxt?' \u00b7 '+lowTxt:'')+(i===hi&&highTxt?' \u00b7 '+highTxt:'')+'</option>';
+  return '<select id="'+id+'">'+o+'</select>';
+}
+function moreSection(rec){
+  var r=rec.recovery||{}, has=["carbs","fat","fiber","notes"].some(function(k){ return rec[k]!==undefined&&rec[k]!==""; }) ||
+    Object.keys(r).length>0;
+  function nf(id,label,val,unit,step){ return '<label class="f"><div class="eyebrow">'+label+'</div><div class="inp"><input id="'+id+
+    '" type="number" step="'+(step||1)+'" inputmode="decimal" value="'+esc(val===undefined||val===null?"":val)+'"><span class="u2">'+unit+'</span></div></label>'; }
+  function sf(id,label,lo,hi,val,a,b){ return '<label class="f"><div class="eyebrow">'+label+'</div><div class="inp">'+scaleSel(id,lo,hi,val,a,b)+'</div></label>'; }
+  return '<details class="more"'+(has?" open":"")+'><summary>More \u00b7 macros, recovery, notes</summary>'+
+    '<div class="grid g3" style="gap:8px;margin-top:10px">'+nf("in-carbs","Carbs",rec.carbs,"g")+nf("in-fat","Fat",rec.fat,"g")+nf("in-fiber","Fiber",rec.fiber,"g")+'</div>'+
+    '<div class="grid g2" style="gap:8px">'+
+      sf("rc-energy","Energy",1,5,r.energy,"very low","great")+nf("rc-sleep","Sleep",r.sleepH,"h","0.25")+
+      sf("rc-soreness","Muscle soreness",0,10,r.soreness,"none","worst")+sf("rc-recovered","Feel recovered",1,5,r.recovered,"not at all","fully")+
+      sf("rc-foot","Foot / plantar fascia",0,10,r.foot,"none","worst")+sf("rc-knee","Knee",0,10,r.knee,"none","worst")+
+    '</div>'+
+    '<label class="f"><div class="eyebrow">Notes \u00b7 symptoms, how the day went</div><textarea id="in-notes" rows="3" '+
+      'style="font-family:var(--sans);font-size:16px;background:#fff">'+esc(rec.notes||"")+'</textarea></label>'+
+    '<p class="fine">All optional. For your own tracking \u2014 not diagnosis or exercise clearance.</p></details>';
+}
 function woList(){
   if(!entryWorkouts.length) return "";
   return entryWorkouts.map(function(w,i){
@@ -422,18 +452,18 @@ function viewDash(){
   if(!s) charts='<div class="fine">Nothing logged yet.</div>';
   else charts=
     '<div class="eyebrow">Weight \u00b7 lb</div>'+
-      chart({id:"d1",labels:s.labels,h:150,dp:1,series:[
+      chart({id:"d1",labels:s.labels,bands:Calc.eventBands(S.events,s.keys),h:150,dp:1,series:[
         {name:"daily",data:s.weight,color:"#cbd5e1",width:1},
         {name:"7-day",data:s.wAvg,color:"#0f172a",width:2.4}]})+
     '<div class="eyebrow" style="margin-top:14px">Intake \u00b7 kcal</div>'+
-      chart({id:"d2",labels:s.labels,h:150,series:[
+      chart({id:"d2",labels:s.labels,bands:Calc.eventBands(S.events,s.keys),h:150,series:[
         {name:"target",data:targetSeries(s.labels.length),color:"#94a3b8",width:1.2,gap:null},
         {name:"7-day",data:s.cAvg,color:"#0f766e",width:2.4}]})+
     '<div class="eyebrow" style="margin-top:14px">Steps</div>'+
-      chart({id:"d3",labels:s.labels,h:150,ref:num(S.goals.steps),series:[
+      chart({id:"d3",labels:s.labels,bands:Calc.eventBands(S.events,s.keys),h:150,ref:num(S.goals.steps),series:[
         {name:"7-day",data:s.sAvg,color:"#b45309",width:2.4}]})+
     '<div class="eyebrow" style="margin-top:14px">Workout kcal</div>'+
-      chart({id:"d4",labels:s.labels,h:150,zero:true,series:[
+      chart({id:"d4",labels:s.labels,bands:Calc.eventBands(S.events,s.keys),h:150,zero:true,series:[
         {name:"burned",data:s.burn,color:"#9f1239",type:"bar"}]});
   out+=card("Everything on one timeline",seg("range",RANGES,RANGE),charts);
 
@@ -545,7 +575,7 @@ function viewWeight(){
     '</div><p class="fine">Recorded = what you entered. Calculated = arithmetic on your entries. Estimate = depends on assumptions '+
     'and is not a prediction. Trends are regression lines across actual dates, so a missing day isn\u2019t treated as a zero.</p>');
 
-  out+=card("Trend",seg("range",RANGES,RANGE), s? chart({id:"w1",labels:s.labels,h:210,dp:1,ref:tgt,
+  out+=card("Trend",seg("range",RANGES,RANGE), s? chart({id:"w1",labels:s.labels,bands:Calc.eventBands(S.events,s.keys),h:210,dp:1,ref:tgt,
       refs:[{v:w30,label:"BMI 30",color:"#b45309",include:true}],series:[
       {name:"daily",data:s.weight,color:"#cbd5e1",width:1},
       {name:"7-day",data:s.wAvg,color:"#0f172a",width:2.6}]})+
@@ -924,9 +954,37 @@ function newBenchmarkCard(){
     '<button class="btn ghost" data-act="bm-new">Add benchmark</button>'+
     '<p class="fine">Benchmarks are for tracking a standard, repeatable submaximal effort over time \u2014 not maximal testing.</p>');
 }
+function enduranceCard(){
+  var g=S.goals, e=Calc.enduranceStats(S.days,S.categoryMap,TODAY,g.weekStart,g.eventDate,g.eventDistanceMi), b=e.best;
+  function t(label,o,fmtv,unit){ return '<div><div class="eyebrow">'+label+'</div>'+big(o? fmtv(o.v):"\u2014",unit)+
+    '<div class="sub">'+(o? esc(o.date)+(o.name?' \u00b7 '+esc(o.name):'') : 'none logged')+'</div></div>'; }
+  var ev=e.event, evTxt = ev? (ev.daysTo>=0? esc(g.eventName||"Event")+' in '+fmt(ev.weeksTo,1)+' weeks ('+esc(longDate(ev.date))+')' :
+    esc(g.eventName||"Event")+' was '+esc(longDate(ev.date))) : 'No target event set (Data tab).';
+  var w=e.weeks, labels=w.map(function(x){ var d=fromKey(x.start); return (d.getMonth()+1)+"/"+d.getDate(); });
+  return card("Running & endurance progression",null,
+    '<div class="sub" style="margin-top:0">'+evTxt+(ev&&ev.distanceMi? ' \u00b7 '+fmt(ev.distanceMi,2)+' mi':'')+
+      (ev&&ev.longestRunPct!==null? ' \u00b7 longest run so far is '+Math.round(ev.longestRunPct*100)+'% of race distance':'')+'</div>'+
+    '<div class="grid g2" style="margin-top:12px">'+
+      t("Longest run \u00b7 distance",b.runMi,function(v){ return fmt(v,2); },"mi")+
+      t("Longest continuous running",b.contRunMin,function(v){ return fmt(v); },"min")+
+      t("Longest run \u00b7 duration",b.runMin,function(v){ return fmt(v); },"min")+
+      t("Longest walk or hike",b.walkMi,function(v){ return fmt(v,2); },"mi")+
+      t("Longest aerobic session",b.aerobicMin,function(v){ return fmt(v); },"min")+
+      '<div><div class="eyebrow">Average run pace \u00b7 4 weeks</div>'+big(Calc.paceText(e.pace4wk)||"\u2014","min/mi")+
+        '<div class="sub">'+(e.paceMiles? fmt(e.paceMiles,1)+' mi with distance logged':'needs runs with distance')+'</div></div>'+
+    '</div>'+
+    '<div class="eyebrow" style="margin-top:14px">Running distance by week \u00b7 mi</div>'+
+    chart({id:"r1",labels:labels,h:140,zero:true,dp:1,series:[{name:"run mi",data:w.map(function(x){ return x.runMi||0; }),color:"#3730a3",type:"bar"}]})+
+    '<div class="scroll"><table><thead><tr>'+["Week of","Runs","Run mi","Aerobic min"].map(function(h){return '<th>'+h+'</th>';}).join("")+'</tr></thead><tbody>'+
+      w.slice().reverse().slice(0,8).map(function(x){ return '<tr><td>'+esc(shortDate(x.start))+'</td><td>'+x.runs+'</td><td>'+(x.runMi?fmt(x.runMi,1):"\u2014")+
+        '</td><td>'+fmt(x.aerobicMin)+'</td></tr>'; }).join("")+'</tbody></table></div>'+
+    '<p class="fine">Built from workouts in a running category with distance entered (Check in \u2192 Details). \u201cContinuous running\u201d uses '+
+    'the value you enter for run/walk sessions, otherwise the workout\u2019s duration. This section only shows progress \u2014 it '+
+    'doesn\u2019t suggest how much to run next; that\u2019s your prescription to set.</p>');
+}
 function viewFitness(){
   return card("Latest measurements",null,fitnessTiles())+card("Add a measurement",null,addMeasureForm())+
-    vo2Card()+trendCards()+measureTable()+benchmarkCards()+newBenchmarkCard()+
+    enduranceCard()+vo2Card()+trendCards()+measureTable()+benchmarkCards()+newBenchmarkCard()+
     '<p class="fine">For personal tracking only \u2014 not diagnosis or exercise clearance.</p>';
 }
 function viewIntake(){
@@ -945,7 +1003,7 @@ function viewIntake(){
     '<div style="margin-top:14px">'+strip(p,"calories",targetFor,"under",function(v){return fmt(v);})+'</div>'+
     '<p class="fine">Each day is judged against its own planned target, so maintenance days aren\u2019t counted as misses. '+
     'Untracked days are left out.</p>');
-  out+=card("Daily intake",seg("range",RANGES,RANGE), s? chart({id:"i1",labels:s.labels,h:200,zero:true,series:[
+  out+=card("Daily intake",seg("range",RANGES,RANGE), s? chart({id:"i1",labels:s.labels,bands:Calc.eventBands(S.events,s.keys),h:200,zero:true,series:[
       {name:"daily",data:s.cal,color:"#99f6e4",type:"bar"},
       {name:"target",data:targetSeries(s.labels.length),color:"#64748b",width:1.2,gap:null},
       {name:"7-day",data:s.cAvg,color:"#0f766e",width:2.4}]})+
@@ -963,7 +1021,7 @@ function viewSteps(){
       '<div><div class="eyebrow">Need per remaining day</div>'+big(fmt(Math.max(0,Math.round(p.evenSplit))),"steps")+'</div>'+
       '<div><div class="eyebrow">Worth roughly</div>'+big(fmt(Math.round((p.wtdAvg||0)*kcalPerStep())),"kcal/day")+'</div></div>'+
     '<div style="margin-top:14px">'+strip(p,"steps",g,"over",function(v){return fmt(v/1000,1)+"k";})+'</div>');
-  out+=card("Daily steps",seg("range",RANGES,RANGE), s? chart({id:"s1",labels:s.labels,h:200,ref:g,zero:true,series:[
+  out+=card("Daily steps",seg("range",RANGES,RANGE), s? chart({id:"s1",labels:s.labels,bands:Calc.eventBands(S.events,s.keys),h:200,ref:g,zero:true,series:[
       {name:"daily",data:s.steps,color:"#fde68a",type:"bar"},
       {name:"7-day",data:s.sAvg,color:"#b45309",width:2.4}]}) : '<div class="fine">Nothing logged yet.</div>');
   out+=card("Averages",null,compare("steps",g,"over",0));
@@ -1010,7 +1068,7 @@ function trainingCard(){
       var moveOpts=[], i; for(i=-3;i<=7;i++){ if(!i) continue; var mk=toKey(addDays(d,i)); if(mk<TODAY && x.status!=="moved") continue;
         moveOpts.push('<option value="move:'+mk+'"'+(x.status==="moved"&&x.movedTo===mk?" selected":"")+'>Move to '+esc(longDate(mk))+'</option>'); }
       var sel = x.group==="rest" ? '' :
-        '<select class="inline-inp tr-st" data-k="'+k+'" data-id="'+x.id+'" style="min-height:36px;padding:6px;font-size:13px;width:auto;max-width:100%">'+
+        '<select class="inline-inp tr-st" data-k="'+k+'" data-id="'+x.id+'" style="min-height:40px;padding:6px;font-size:16px;width:auto;max-width:100%">'+
         '<option value="">'+(x.status==="logged"?"Logged (auto)":x.status==="open"?"Planned":x.status==="not logged"?"Not logged":"Auto")+'</option>'+
         ["done","modified","skipped"].map(function(s2){ return '<option value="'+s2+'"'+(x.status===s2?" selected":"")+'>'+STATUS_LABEL[s2]+'</option>'; }).join("")+
         (x.movedIn? '' : moveOpts.join(""))+'</select>';
@@ -1093,7 +1151,7 @@ function viewWorkouts(){
     ["Name","Times","Category"].map(function(h){return '<th>'+h+'</th>';}).join("")+'</tr></thead><tbody>'+
     order.map(function(nk){ var sug=Calc.inferCategory(names[nk].name);
       return '<tr><td>'+esc(names[nk].name)+'</td><td>'+names[nk].n+'</td><td><select class="inline-inp cm-f" data-n="'+esc(nk)+
-        '" style="min-height:34px;padding:5px;font-size:12.5px;width:auto">'+catOptions(S.categoryMap[nk]||"",true,sug)+'</select></td></tr>'; }).join("")+
+        '" style="min-height:40px;padding:5px;font-size:16px;width:auto;max-width:190px">'+catOptions(S.categoryMap[nk]||"",true,sug)+'</select></td></tr>'; }).join("")+
     '</tbody></table></div><p class="fine">Categories are suggested from the name. Pick one here to apply it to every workout with '+
     'that name, past and future; your original names are never changed. A category set on a single workout (Check in \u2192 Details) wins.</p>'
     : '<div class="fine">No workouts yet.</div>');
@@ -1155,7 +1213,7 @@ function viewData(){
 
   var evs=(S.events||[]).map(function(e,i){ return {e:e,i:i}; })
     .sort(function(x,y){ return x.e.start<y.e.start?1:-1; });
-  out+=card("Periods left out of estimates",null,
+  out+=card("Marked periods \u00b7 procedures, illness, travel",null,
     (evs.length? '<div class="scroll"><table><thead><tr>'+["Dates","Type","Note","Left out",""].map(function(x){return '<th>'+x+'</th>';}).join("")+
       '</tr></thead><tbody>'+evs.map(function(o){ var e=o.e;
         return '<tr><td>'+esc(e.start)+(e.end&&e.end!==e.start?' \u2192 '+esc(e.end):'')+'</td><td>'+esc(EVENT_KINDS[e.kind]||e.kind||"")+
@@ -1173,8 +1231,9 @@ function viewData(){
     '<label class="fine" style="display:flex;gap:8px;align-items:center;margin-bottom:12px">'+
       '<input id="ev-excl" type="checkbox" checked style="width:20px;height:20px"> Leave these days out of maintenance estimates</label>'+
     '<button class="btn ghost" data-act="ev-add">Add period</button>'+
-    '<p class="fine">For illness, procedures, travel or big fluid shifts. Days in a left-out period are removed from both '+
-    'intake and weight when estimating maintenance; your entries themselves are kept and still shown everywhere else.</p>');
+    '<p class="fine">Marked periods are shaded on the timeline charts. With the box ticked, their days are also removed from '+
+    'intake and weight when estimating maintenance (useful for illness, procedures or big fluid shifts); untick it to just '+
+    'annotate. Your entries themselves are always kept.</p>');
 
   var first=a.length? a[0] : TODAY;
   var buttons='<button class="btn ghost" data-act="exp-json">Export backup</button> '+
@@ -1264,6 +1323,8 @@ function render(keepScroll){
   wireCharts();
   wireInputs();
   window.scrollTo(0, keepScroll? y : 0);
+  var on=document.querySelector("#tabs button.on");
+  if(on && on.scrollIntoView && !keepScroll){ try{ on.scrollIntoView({block:"nearest",inline:"center"}); }catch(e){} }
 }
 function wireInputs(){
   var de=document.getElementById("entry-date");
@@ -1337,7 +1398,7 @@ function cleanWorkout(x){
   var o={}, k;
   for(k in x) if(k.charAt(0)!=="_" && ["name","minutes","kcal"].indexOf(k)<0) o[k]=x[k];
   var out={ name:x.name||"Workout", minutes:num(x.minutes), kcal:num(x.kcal) };
-  ["distanceMi","avgHr","maxHr","elevFt","rpe"].forEach(function(f){ var v=num(o[f]); delete o[f]; if(v!==null) out[f]=v; });
+  ["distanceMi","avgHr","maxHr","elevFt","rpe","contRunMin"].forEach(function(f){ var v=num(o[f]); delete o[f]; if(v!==null) out[f]=v; });
   ["paceMinMi","notes","category"].forEach(function(f){ var v=o[f]; delete o[f]; v=(v===null||v===undefined)?"":String(v).trim(); if(v) out[f]=v; });
   if(o.zoneMin){ var z=o.zoneMin.map(num); delete o.zoneMin; if(z.some(function(v){ return v!==null; })) out.zoneMin=z; }
   for(k in o) out[k]=o[k];
@@ -1397,11 +1458,17 @@ document.addEventListener("click",function(ev){
     /* start from the existing record so fields this form doesn't show (added by other screens
        or a newer version) are never dropped */
     var rec={}, old=S.days[entryDate]||{}, kx;
-    for(kx in old) if(["weight","calories","steps","protein","workouts"].indexOf(kx)<0) rec[kx]=old[kx];
+    for(kx in old) if(["weight","calories","steps","protein","workouts","carbs","fat","fiber","recovery","notes"].indexOf(kx)<0) rec[kx]=old[kx];
     var w=num(document.getElementById("in-weight").value),
         c=num(document.getElementById("in-cal").value), st=num(document.getElementById("in-steps").value),
         pg=num(document.getElementById("in-protein").value);
     if(w!==null) rec.weight=w; if(c!==null) rec.calories=c; if(st!==null) rec.steps=st; if(pg!==null) rec.protein=pg;
+    [["in-carbs","carbs"],["in-fat","fat"],["in-fiber","fiber"]].forEach(function(x){ var el=document.getElementById(x[0]), v2=el? num(el.value) : null; if(v2!==null) rec[x[1]]=v2; });
+    var rcv={};
+    [["rc-energy","energy"],["rc-sleep","sleepH"],["rc-soreness","soreness"],["rc-recovered","recovered"],["rc-foot","foot"],["rc-knee","knee"]]
+      .forEach(function(x){ var el=document.getElementById(x[0]), v2=el? num(el.value) : null; if(v2!==null) rcv[x[1]]=v2; });
+    if(Object.keys(rcv).length) rec.recovery=rcv;
+    var nel=document.getElementById("in-notes"), nt=nel? nel.value.trim() : ""; if(nt) rec.notes=nt;
     var wo=entryWorkouts.filter(function(x){ return x.name || num(x.kcal)!==null; }).map(cleanWorkout);
     if(wo.length) rec.workouts=wo;
     var has=false, kk; for(kk in rec){ has=true; break; }

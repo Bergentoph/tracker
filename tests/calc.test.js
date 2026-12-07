@@ -471,3 +471,28 @@ test("benchmarks: hill walk compares to its baseline; speed derived; treadmill c
   assert.deepEqual(t.map((r) => r.date), ["2027-01-05", "2027-01-12"]);
   assert.equal(t[1].dHrRef, -3); assert.equal(t[1].dHrPrev, -3); assert.equal(t[1].dDurRef, null);
 });
+
+/* ================= Phase 6 ================= */
+test("enduranceStats: bests, continuous-run override, 4-week pace, weekly run miles, event progress", () => {
+  const days = {
+    "2026-11-02": { workouts: [{ name: "Easy run", minutes: 20, distanceMi: 1.6 }] },
+    "2026-11-20": { workouts: [{ name: "Run/walk intervals", category: "run_out", minutes: 40, distanceMi: 3.0, contRunMin: 8 }] },
+    "2026-12-01": { workouts: [{ name: "Treadmill run", minutes: 24, distanceMi: 2.0 }, { name: "Hike", minutes: 90, distanceMi: 4.2 }] },
+    "2026-12-03": { workouts: [{ name: "Walk", minutes: 56, distanceMi: 3.54 }] },
+  };
+  const e = C.enduranceStats(days, {}, "2026-12-06", 1, "2027-04-24", 4.97);
+  assert.equal(e.best.runMi.v, 3.0); assert.equal(e.best.runMin.v, 40);
+  assert.equal(e.best.contRunMin.v, 24);          // 8 (entered) for the interval run; 24 for the treadmill run
+  assert.equal(e.best.walkMi.v, 4.2); assert.equal(e.best.aerobicMin.v, 90);
+  near(e.pace4wk, (40 + 24) / (3.0 + 2.0));        // Nov 2 run is outside the 4-week window
+  assert.equal(C.paceText(e.pace4wk), "12:48");
+  assert.equal(e.weeks.length, 12); assert.equal(e.weeks[11].runMi, 2.0); assert.equal(e.weeks[11].runs, 1);
+  assert.equal(e.event.daysTo, 139); near(e.event.longestRunPct, 3.0 / 4.97);
+});
+
+test("eventBands map marked periods onto chart positions and clip to the visible range", () => {
+  const keys = C.keysBack(C.fromKey("2026-12-06"), 10);   // 11/27 .. 12/6
+  const b = C.eventBands([{ start: "2026-11-20", end: "2026-11-28", kind: "procedure", label: "ASD closure" },
+                          { start: "2026-12-04", kind: "illness" }, { start: "2026-12-10", kind: "travel" }], keys);
+  assert.deepEqual(b.map((x) => [x.from, x.to, x.label]), [[0, 1, "ASD closure"], [7, 7, "illness"]]);
+});

@@ -153,3 +153,20 @@ test("review and exports include cardio measures, absolute VO2 and benchmark res
   assert.equal(T.measures.length, 3);
   assert.equal(T.benchmarks[1].results.length, 1);
 });
+
+test("recovery, macros and running progression appear in the review and daily CSV", () => {
+  const S = synthetic();
+  S.days["2026-12-04"] = Object.assign({}, S.days["2026-12-04"], { carbs: 180, fat: 70, fiber: 30, notes: "slept badly, call night",
+    recovery: { energy: 2, sleepH: 5.5, soreness: 4, foot: 3, knee: 1, recovered: 2 } });
+  S.days["2026-12-05"] = Object.assign({}, S.days["2026-12-05"], { recovery: { energy: 4, sleepH: 7.5, foot: 1 },
+    workouts: [{ name: "Easy run", minutes: 25, distanceMi: 2.2, contRunMin: 10 }] });
+  const md = R.weeklyMarkdown(S, "2026-11-30", "2026-12-06");
+  assert.match(md, /Energy \(1–5, 5 = great\): 3\.0 avg \(2 days\)/);
+  assert.match(md, /Sleep: 6\.5 h\/night avg \(2 days\)/);
+  assert.match(md, /Foot \/ plantar fascia symptoms \(0–10\): 2\.0 avg \(2 days\)/);
+  assert.match(md, /Other notes: .*2026-12-04: slept badly, call night/);
+  assert.match(md, /Other macronutrients .*carbs 180 g, fat 70 g, fiber 30 g/);
+  assert.match(md, /longest run 2\.20 mi \(2026-12-05\); longest continuous running 10 min/);
+  const row = R.dailyCsv(S, "2026-12-04", "2026-12-04", "2026-12-06").trim().split("\n")[1];
+  assert.ok(row.includes(',2,5.5,4,3,1,2,"slept badly, call night",'), row);
+});
